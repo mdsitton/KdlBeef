@@ -739,6 +739,8 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 			slashdash = true;
 		}
 		Try!(ReadNodeHead());
+		if (IsCutShort())
+			return .Err(CutShort());
 		if (mConfig.MaxDepth > 0 && mFrames.Count >= mConfig.MaxDepth)
 			return .Err(Fail(.ResourceLimitExceeded, scope $"Nodes are nested deeper than MaxDepth ({mConfig.MaxDepth})", nodeStart));
 		if (mConfig.MaxNodes > 0 && ++mNodeCount > mConfig.MaxNodes)
@@ -772,7 +774,9 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 			space = true;
 		if (!Avail(mPos))
 		{
-			// Ended by the end of the input
+			// Ended by the end of the input, unless the input failed there (the node may go on)
+			if (!mCursor.IsWhole && mInputFailed)
+				return .Err(Fail(.IoError, "", mPos));
 			mEndTerminated = false;
 			mEndInComment = false;
 			return EndNode() ? KdlEvent.EndNode : cNoEvent;
@@ -886,7 +890,25 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 		int entryStart = mPos;
 		mRetain = Math.Min(entryStart, RetainIdle);
 		let event = Try!(ReadEntry());
+		if (IsCutShort())
+			return .Err(CutShort());
 		return Report(entryStart, mLastTokenEnd) ? event : cNoEvent;
+	}
+
+	/// Whether the token just read ends where the input failed (a stream's I/O error, MaxTokenBytes): there
+	/// may be more of it (`80` of `8080`, `""` of `"""`), and the read ends there anyway. (Folds to false for
+	/// memory input, which does not fail.)
+	[Inline]
+	bool IsCutShort()
+	{
+		return !mCursor.IsWhole && mInputFailed && mLastTokenEnd >= mEnd;
+	}
+
+	/// The input's own error, for a token it cut short.
+	[NoInline]
+	KdlFailure CutShort()
+	{
+		return Fail(.IoError, "The input ends inside a token", mLastTokenEnd, 0);
 	}
 
 	/// Pops the current node. @return Whether an EndNode event is due.

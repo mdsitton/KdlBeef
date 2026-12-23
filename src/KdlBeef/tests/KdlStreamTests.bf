@@ -49,6 +49,59 @@ static class KdlStreamTests
 		public override Result<void> Close() => .Ok;
 	}
 
+	/// An event with what it sets of the reader (the rest is left from earlier events).
+	static void Describe(KdlReader reader, KdlEvent event, String output)
+	{
+		output.Clear();
+		event.ToString(output);
+		if (event == .StartNode || event == .Property)
+			output.AppendF(" {}", reader.Name);
+		if (event == .Argument || event == .Property)
+			output.AppendF(" {}", reader.Value);
+	}
+
+	/// A stream that fails inside a token (I/O, MaxTokenBytes) gives the error, not the token cut short:
+	/// `port 8080` never reads as 80, nor a node `port` as `po`, nor does a node end where the input failed.
+	[Test]
+	public static void Stream_NeverCutsATokenShort()
+	{
+		StringView[?] inputs = .("port 8080", "padding 1 2\nport 8080 0xFF key=2.5E10 name=value #true", "node \"a string\" #\"raw\"# last", "(type)name (px)12 k=(t)true1", "n \"\"\"\n  text\n  \"\"\" ##\"a\"#b\"## end");
+		let whole = scope System.Collections.List<String>();
+		defer { ClearAndDeleteItems!(whole); }
+		let part = scope String();
+		for (let input in inputs)
+		{
+			// Every token of the whole input
+			ClearAndDeleteItems!(whole);
+			let memory = scope KdlReader(input);
+			while (memory.Next() case .Ok(let event) && event != .EndOfDocument)
+				Describe(memory, event, whole.Add(.. new String()));
+			for (int buffer in 16...24)
+			{
+				for (int cut in 1...input.Length)
+				{
+					// (cut: fails after so many bytes; and the same as the longest token)
+					for (bool limit in bool[](false, true))
+					{
+						var config = KdlReadConfig();
+						config.StreamBufferBytes = buffer;
+						if (limit)
+							config.MaxTokenBytes = cut;
+						let reader = scope KdlReader();
+						reader.Reset(scope TrickleStream(input, 5, limit ? -1 : cut), config);
+						int events = 0;
+						while (reader.Next() case .Ok(let event) && event != .EndOfDocument)
+						{
+							Describe(reader, event, part);
+							Test.Assert(events < whole.Count && part == whole[events], scope $"`{part}` of `{input}`, cut at {cut}, buffer {buffer}, limit {limit}");
+							events++;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	/// A document with something at every kind of boundary a refill can split.
 	static void BuildSample(String input)
 	{
