@@ -247,15 +247,15 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 		public bool mChildrenSlashdashed;
 		/// Offset of its open children block's `{`, for the unclosed-block error; with a stream, also
 		/// its line and column (located when read: the stream cannot look back at the end).
-		public int32 mBraceOffset;
+		public int mBraceOffset;
 		public int32 mBraceLine;
 		public int32 mBraceColumn;
 		/// Where the node starts (its `/-`, annotation or name).
-		public int32 mStart;
+		public int mStart;
+		/// PreserveStyle: just after the `}` of its (real) children block; 0 if none.
+		public int mBlockCloseEnd;
 		/// Its arguments and properties so far, slashdashed ones included (MaxEntriesPerNode).
 		public int32 mEntryCount;
-		/// PreserveStyle: just after the `}` of its (real) children block; 0 if none.
-		public int32 mBlockCloseEnd;
 	}
 
 	char8* mData;
@@ -265,6 +265,10 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 	/// The start of the construct being read: the cursor keeps bytes from here on in the window
 	/// (int.MaxValue: none, between constructs).
 	int mRetain;
+	/// A stream: the byte before offset mPassedEnd, and the one before that (Before).
+	int mPassedEnd;
+	char8 mPassed;
+	char8 mPassedBefore;
 	/// The cursor stopped on an error of the input; the reader's next error is replaced by it.
 	bool mInputFailed;
 	State mState;
@@ -354,6 +358,9 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 		mPos = 0;
 		mEnd = 0;
 		mRetain = int.MaxValue;
+		mPassedEnd = 0;
+		mPassed = 0;
+		mPassedBefore = 0;
 		mCapture = config.MetadataMode == .PreserveStyle;
 		mSliceStart = 0;
 		mContentStart = 0;
@@ -538,14 +545,24 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 				else
 					mPos++;
 			case '\\':
-				// A line continuation: the node goes on after the newline
+				// A line continuation: the node goes on after the newline, whitespace and comments before it
 				mPos++;
-				while (Avail(mPos) && SpaceAt(mPos) > 0)
-					mPos += SpaceAt(mPos);
-				if (Avail(mPos))
-					mPos += Math.Max(NewlineAt(mPos), 0);
-				else
+				while (Avail(mPos))
+				{
+					int space = SpaceAt(mPos);
+					if (space > 0)
+						mPos += space;
+					else if (mData[mPos] == '/' && PeekAt(1) == '*')
+						ScanBlockComment();
+					else
+						break;
+				}
+				if (!Avail(mPos))
 					mOpenContinuation = true;
+				else if (mData[mPos] == '/' && PeekAt(1) == '/')
+					mOpenContinuation = !SkipSingleLineComment();
+				else
+					mPos += NewlineAt(mPos);
 			default:
 				mPos++;
 			}
@@ -719,7 +736,7 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 		else
 		{
 			frame.mPhase = .AfterBlock;
-			frame.mBlockCloseEnd = (int32)mPos;
+			frame.mBlockCloseEnd = mPos;
 		}
 		mState = .Entries;
 		mPendingSpace = false;
@@ -747,7 +764,7 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 			return .Err(Fail(.ResourceLimitExceeded, scope $"The document has more nodes than MaxNodes ({mConfig.MaxNodes})", nodeStart));
 		Frame opened = default;
 		opened.mSlashdashed = slashdash;
-		opened.mStart = (int32)nodeStart;
+		opened.mStart = nodeStart;
 		mFrames.Add(opened);
 		if (slashdash)
 			mSuppressed++;
@@ -965,7 +982,7 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 	[Inline]
 	void NoteBrace(ref Frame frame)
 	{
-		frame.mBraceOffset = (int32)mPos;
+		frame.mBraceOffset = mPos;
 		frame.mBraceLine = 0;
 		if (!mCursor.IsWhole && mCursor.Locate(mPos, let line, let column))
 		{
@@ -1313,7 +1330,10 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 		char8* oldData = mData;
 		int oldBase = mBase;
 		int oldEnd = mEnd;
-		bool grew = mCursor.Fill(ref mData, ref mBase, ref mEnd, Math.Min(Math.Min(mRetain, mPos), pos), pos, count);
+		int keep = Math.Min(Math.Min(mRetain, mPos), pos);
+		if (!mCursor.IsWhole)
+			NotePassed(keep);
+		bool grew = mCursor.Fill(ref mData, ref mBase, ref mEnd, keep, pos, count);
 		if (mData != oldData)
 			RebaseViews(oldData, oldBase, oldEnd);
 		if (!grew)
@@ -1372,11 +1392,24 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 		return Avail(pos) ? mData[pos] : 0;
 	}
 
-	/// The byte before `pos`, or 0 if there is none in the window (only used to word error messages).
-	[Inline]
+	/// The byte before `pos` (the position, or the one before it), or 0 if there is none; only used to
+	/// word error messages. A stream's window may just have moved past it (NotePassed).
 	char8 Before(int pos)
 	{
-		return pos > mBase ? mData[pos - 1] : 0;
+		if (pos > mBase)
+			return mData[pos - 1];
+		return pos == mPassedEnd ? mPassed : pos == mPassedEnd - 1 ? mPassedBefore : 0;
+	}
+
+	/// Keeps the two bytes before `keep`, from where on the window is about to keep its bytes.
+	[NoInline]
+	void NotePassed(int keep)
+	{
+		char8 last = Before(keep);
+		char8 beforeLast = Before(keep - 1);
+		mPassedEnd = keep;
+		mPassed = last;
+		mPassedBefore = beforeLast;
 	}
 
 	/// The byte length of the newline at `pos` (which must be available), or 0.

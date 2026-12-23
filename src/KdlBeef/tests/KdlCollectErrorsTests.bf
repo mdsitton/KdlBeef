@@ -64,6 +64,19 @@ static class KdlCollectErrorsTests
 		Test.Assert(output == "a 1 2\nb\nc\n", output);
 	}
 
+	/// A line continuation with a comment before its newline continues the broken node too.
+	[Test]
+	public static void Recovery_ContinuationsWithComments()
+	{
+		for (let line in StringView[](" \\ // comment\n", " \\ /* c */\n", " \\ /* a */ /* b */ // c\n", " \\\n"))
+		{
+			let input = scope $"a x=){line}  not_a_node 2\nb 1\n";
+			let doc = ReadCollecting(scope KdlDocument(), input);
+			let output = doc.Write(.. scope .());
+			Test.Assert(doc.Errors.Length == 1 && output == "a\nb 1\n", scope $"`{input}`: {doc.Errors.Length} errors, `{output}`");
+		}
+	}
+
 	[Test]
 	public static void Braces_UnclosedAndStray()
 	{

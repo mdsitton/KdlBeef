@@ -229,6 +229,73 @@ static class KdlPreserveStyleTests
 		}
 	}
 
+	/// The version marker stays the document's first line, whatever happens to the first node.
+	[Test]
+	public static void VersionMarker_StaysFirst()
+	{
+		let doc = ReadPreserving(scope KdlDocument(), "\u{FEFF}/- kdl-version 2 \r\n// about a\na\nb\n");
+		AssertWrites(doc, "\u{FEFF}/- kdl-version 2 \r\n// about a\na\nb\n");
+		doc.Nodes.First.InsertBefore("z");
+		AssertWrites(doc, "\u{FEFF}/- kdl-version 2 \r\nz\n// about a\na\nb\n");
+		doc.Nodes.Find("a").Remove();
+		doc.Nodes.Find("z").Remove();
+		AssertWrites(doc, "\u{FEFF}/- kdl-version 2 \r\nb\n");
+		doc.Nodes.First.Remove();
+		AssertWrites(doc, "\u{FEFF}/- kdl-version 2 \r\n");
+
+		// Without a node, and with one added
+		ReadPreserving(doc, "/-kdl-version 1\n// nothing yet\n");
+		AssertWrites(doc, "/-kdl-version 1\n// nothing yet\n");
+		doc.AddNode("n");
+		AssertWrites(doc, "/-kdl-version 1\nn\n// nothing yet\n");
+
+		// Slashdashed nodes that are no marker belong to the node after them
+		for (let other in StringView[]("/- kdl-version 3\n", "/- kdl-version 2 x\n", "/- kdl-versions 2\n", "/-kdl-version2\n", "\n/- kdl-version 2\n"))
+		{
+			ReadPreserving(doc, scope $"{other}a\nb\n");
+			AssertWrites(doc, scope $"{other}a\nb\n");
+			doc.Nodes.First.Remove();
+			AssertWrites(doc, "b\n");
+		}
+	}
+
+	/// Text set in code that is not UTF-8 is written with U+FFFD for the bytes at fault, so the document
+	/// reads back.
+	[Test]
+	public static void Changes_TextThatIsNotUtf8()
+	{
+		for (int cut in 1 ... 3)
+		{
+			// A sequence cut short at the end of the text, in memory where more bytes follow
+			let bytes = scope String("x\u{1F600}yz");
+			StringView broken = .(bytes, 0, 1 + cut);
+			String expected = scope .("x")..PadRight(1 + cut, '?');
+			expected.Replace("?", "\u{FFFD}");
+			for (let input in StringView[]("n a k=v\n", "n \"a\" k=#\"v\"#\n"))
+			{
+				let doc = ReadPreserving(scope KdlDocument(), input);
+				let node = doc.Nodes.First;
+				node.Name = broken;
+				node.SetArgument(0, .String(broken));
+				node.SetProperty("k", .String(broken));
+				node.SetProperty(broken, .String(broken));
+				node.SetAnnotation(broken);
+				for (bool canonical in bool[](false, true))
+				{
+					let output = scope String();
+					if (canonical)
+						doc.WriteCanonical(output);
+					else
+						doc.Write(output);
+					let again = ReadPreserving(scope KdlDocument(), output);
+					let read = again.Nodes.First;
+					Test.Assert(read.Name == expected && read.Annotation == expected, output);
+					Test.Assert(read.GetString("k") == expected && read.GetString(expected) == expected && read.GetString(0) == expected, output);
+				}
+			}
+		}
+	}
+
 	[Test]
 	public static void Changes_NamesAnnotationsRemovalsMoves()
 	{

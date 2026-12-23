@@ -183,7 +183,16 @@ static class KdlStreamTests
 			"n 0x10g10",
 			"bidi \u{200E}here",
 			"n \"\"\"\n  a\n\t\"\"\"",
-			"n #\"never closed"))
+			"n #\"never closed",
+			"foo/bar",
+			"n foo/bar",
+			"n foo\\bar",
+			"n r\"raw\"",
+			"n \u{3000}r\"raw\"",
+			"n \\\u{2028}r\"raw\"",
+			"n r#\"raw\"#",
+			"n for\"raw\"",
+			"n a(b)c"))
 		{
 			let input = scope String()..Append(padding)..Append(tail);
 			for (let chunk in int[](1, 5, 4096))

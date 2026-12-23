@@ -110,6 +110,11 @@ extension KdlDocument
 			parentStyle.mFlags |= .HasBlock;
 			from = reader.BlockOpenEnd;
 		}
+		else if (start == reader.ContentStart)
+		{
+			from += VersionMarkerLength(slice);
+			mVersionMarker = Piece(slice, start, start, from);
+		}
 		ref KdlNodeStyle style = ref NodeStyle(id);
 		style.mLeading = Piece(slice, start, from, reader.Offset);
 		style.mHeadPrefix = Piece(slice, start, reader.Offset, reader.NameStart);
@@ -180,8 +185,46 @@ extension KdlDocument
 
 	void CaptureEnd(KdlReader reader)
 	{
-		mTrailing = mStore.NewText(reader.SourceText);
+		StringView slice = reader.SourceText;
+		// (A document without nodes)
+		int marker = reader.SourceStart == reader.ContentStart ? VersionMarkerLength(slice) : 0;
+		if (marker > 0)
+			mVersionMarker = mStore.NewText(slice.Substring(0, marker));
+		mTrailing = mStore.NewText(slice.Substring(marker));
 		mHasBom = reader.ContentStart == 3;
+	}
+
+	/// The length of the version marker, with its newline, that `text` (the start of a document) starts
+	/// with, or 0: `/-`, spaces, `kdl-version`, spaces, `1` or `2`, spaces, a newline.
+	static int VersionMarkerLength(StringView text)
+	{
+		char8* p = text.Ptr;
+		int n = text.Length;
+		if (!text.StartsWith("/-"))
+			return 0;
+		int i = SkipSpaces(p, 2, n);
+		if (!text.Substring(i).StartsWith("kdl-version"))
+			return 0;
+		int nameEnd = i + "kdl-version".Length;
+		i = SkipSpaces(p, nameEnd, n);
+		if (i == nameEnd || i == n || (p[i] != '1' && p[i] != '2'))
+			return 0;
+		i = SkipSpaces(p, i + 1, n);
+		int newline = i < n ? KdlChar.NewlineLength(p, i, n) : 0;
+		return newline > 0 ? i + newline : 0;
+	}
+
+	static int SkipSpaces(char8* text, int from, int end)
+	{
+		int i = from;
+		while (i < end)
+		{
+			int space = KdlChar.UnicodeSpaceLength(text, i, end);
+			if (space == 0)
+				break;
+			i += space;
+		}
+		return i;
 	}
 
 	// Writing back
@@ -191,6 +234,7 @@ extension KdlDocument
 	{
 		if (mHasBom)
 			output.Append("\u{FEFF}");
+		output.Append(mVersionMarker);
 		mWriteStart = output.Length;
 		mNeedTerminator = false;
 		mInComment = false;
@@ -431,7 +475,7 @@ extension KdlDocument
 			output.Append(digits[--count]);
 	}
 
-	/// Whether a raw string can hold `s`: one line, no code point that must be escaped, and not starting
+	/// Whether a raw string can hold `s`: one line of UTF-8, no code point that must be escaped, and not starting
 	/// with two quotes (or being one), which would open it as `#"""`, a multi-line raw string.
 	static bool CanWriteRaw(StringView s)
 	{
@@ -440,7 +484,10 @@ extension KdlDocument
 		int i = 0;
 		while (i < s.Length)
 		{
-			char32 cp = Utf8.Decode(s.Ptr, i, let length);
+			int length = (uint8)s[i] < 0x80 ? 1 : Utf8.ValidSequenceLength(s.Ptr, i, s.Length);
+			if (length == 0)
+				return false;
+			char32 cp = Utf8.Decode(s.Ptr, i, ?);
 			if (KdlChar.IsNewline(cp) || KdlChar.IsDisallowed(cp))
 				return false;
 			i += length;

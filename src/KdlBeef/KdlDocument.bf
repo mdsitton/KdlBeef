@@ -131,6 +131,9 @@ public class KdlDocument
 	internal List<KdlNodeStyle> mNodeStyles ~ delete _;
 	internal List<KdlEntryStyle> mEntryStyles ~ delete _;
 	StringView mTrailing;
+	/// PreserveStyle: the version marker (`/- kdl-version 2`) and its newline. It means something only at
+	/// the start, so it is the document's, not part of what is before the first node.
+	StringView mVersionMarker;
 	bool mHasBom;
 	String mIndentUnit ~ delete _;
 	/// Where the current preserving write started in its output.
@@ -192,6 +195,7 @@ public class KdlDocument
 		mNodeStyles.Clear();
 		mEntryStyles.Clear();
 		mTrailing = default;
+		mVersionMarker = default;
 		mHasBom = false;
 		mIndentUnit.Clear();
 		mNodes.Add(default);
@@ -219,7 +223,8 @@ public class KdlDocument
 	// Reading
 
 	/// @brief Replace the document's content with the KDL document in `text`, using ReadConfig.
-	/// @param text The document (UTF-8; a leading BOM is skipped).
+	/// @param text The document (UTF-8; a leading BOM is skipped). Not a view of this document's own text
+	/// (a string value of it), which reading releases first: copy that.
 	/// @return .Ok, or the first error; the document is then empty.
 	public Result<void, KdlParseError> Read(StringView text)
 	{
@@ -227,7 +232,8 @@ public class KdlDocument
 	}
 
 	/// @brief Replace the document's content with the KDL document in `text`.
-	/// @param text The document (UTF-8; a leading BOM is skipped).
+	/// @param text The document (UTF-8; a leading BOM is skipped). Not a view of this document's own text
+	/// (a string value of it), which reading releases first: copy that.
 	/// @param config Metadata, source name and limits.
 	/// @return .Ok, or the first error. The document is then empty; with config.CollectErrors it keeps
 	/// what could be read, and `Errors` lists every error. Those errors' text belongs to the document

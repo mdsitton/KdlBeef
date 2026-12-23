@@ -199,29 +199,63 @@ public static class KdlCanonical
 		char8* p =s.Ptr;
 		int n = s.Length;
 		int i = 0;
-		while (i < n)
+		while (i < n && (uint8)p[i] < 0x80)
 		{
-			if ((uint8)p[i] < 0x80)
-			{
-				if (!KdlChar.IsIdentifierAscii(p[i]))
-					return false;
-				i++;
-				continue;
-			}
-			char32 cp = Utf8.Decode(p, i, let length);
-			if (!KdlChar.IsIdentifierChar(cp))
+			if (!KdlChar.IsIdentifierAscii(p[i]))
 				return false;
-			i += length;
+			i++;
 		}
+		if (i < n && !IsIdentifierText(p, i, n))
+			return false;
 		int first = (p[0] == '+' || p[0] == '-') ? 1 : 0;
 		if (first < n && (KdlChar.IsDigit(p[first]) || (p[first] == '.' && first + 1 < n && KdlChar.IsDigit(p[first + 1]))))
 			return false;
 		return !(s == "true" || s == "false" || s == "null" || s == "inf" || s == "-inf" || s == "nan");
 	}
 
+	/// Whether `p[from ..< end]` is UTF-8 and only identifier characters: IsBareIdentifier from the first
+	/// non-ASCII byte on (out of line, to keep the loop over ASCII names tight).
+	[NoInline]
+	static bool IsIdentifierText(char8* p, int from, int end)
+	{
+		int i = from;
+		while (i < end)
+		{
+			int length = (uint8)p[i] < 0x80 ? 1 : Utf8.ValidSequenceLength(p, i, end);
+			if (length == 0 || !KdlChar.IsIdentifierChar(Utf8.Decode(p, i, ?)))
+				return false;
+			i += length;
+		}
+		return true;
+	}
+
+	/// Appends the code point at `p[i]`, one without a short escape: as it is, as `\u{…}` when it may not
+	/// appear literally, or U+FFFD for a byte that is not UTF-8 (KDL cannot hold it, and as it is the
+	/// document would not read back). @return The bytes taken.
+	[NoInline]
+	static int AppendCodePoint(String output, char8* p, int i, int end)
+	{
+		int length = (uint8)p[i] < 0x80 ? 1 : Utf8.ValidSequenceLength(p, i, end);
+		if (length == 0)
+		{
+			output.Append("\u{FFFD}");
+			return 1;
+		}
+		char32 cp = Utf8.Decode(p, i, ?);
+		if (KdlChar.IsDisallowed(cp) || KdlChar.IsNewline(cp))
+		{
+			output.Append("\\u{");
+			Hex.Append(output, (uint32)cp, 1);
+			output.Append('}');
+		}
+		else
+			output.Append(p + i, length);
+		return length;
+	}
+
 	/// @brief Append `s` as a quoted string, escaping quotes, backslashes, the control characters with
 	/// short escapes, and as `\u{…}` every code point that may not appear literally (including the
-	/// newlines other than those with short escapes).
+	/// newlines other than those with short escapes). Bytes that are not UTF-8 become U+FFFD.
 	internal static void AppendQuoted(String output, StringView s)
 	{
 		output.Append('"');
@@ -249,16 +283,7 @@ public static class KdlCanonical
 			case '\r': output.Append("\\r");
 			case '\t': output.Append("\\t");
 			default:
-				char32 cp = Utf8.Decode(p, i, let length);
-				if (KdlChar.IsDisallowed(cp) || KdlChar.IsNewline(cp))
-				{
-					output.Append("\\u{");
-					Hex.Append(output, (uint32)cp, 1);
-					output.Append('}');
-				}
-				else
-					output.Append((char8*)p + i, length);
-				i += length;
+				i += AppendCodePoint(output, p, i, n);
 				continue;
 			}
 			i++;
