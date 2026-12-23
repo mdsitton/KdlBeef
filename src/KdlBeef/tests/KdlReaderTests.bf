@@ -7,6 +7,42 @@ namespace KdlBeef;
 /// suite does not cover (or covers only through the canonical text).
 static class KdlReaderTests
 {
+	/// Numbers too (FormatCore 0.1.5).
+	[Test]
+	public static void Numbers_LongOnesStayOffTheStack()
+	{
+		let input = scope String()..Append("n 1.");
+		input.Append('5', 1 << 20);
+		input.Append(" 1_0.");
+		input.Append('5', 1 << 20);
+		KdlDocument doc = scope .();
+		bool ok = false;
+		let thread = scope System.Threading.Thread(new [&]() => { ok = doc.Read(input) case .Ok; }, 256 * 1024);
+		thread.Start(false);
+		thread.Join();
+		Test.Assert(ok);
+		Test.Assert(doc.Nodes.First.GetDouble(0) == 1.5555555555555556 && doc.Nodes.First.GetDouble(1) == 10.555555555555555);
+	}
+
+	/// A multi-line string is as long as its document allows, the stack is not: 1 MB ones on a 256 KB stack.
+	[Test]
+	public static void MultiLineStrings_LongOnesStayOffTheStack()
+	{
+		let line = scope String();
+		line.Append('x', 1 << 20);
+		let input = scope String();
+		input.AppendF("n \"\"\"\n  {}\n  b\n  \"\"\" \"\"\"\n  {}\\t\n  b\\  \n  c\n  \"\"\"\n", line, line);
+		KdlDocument doc = scope .();
+		bool ok = false;
+		let thread = scope System.Threading.Thread(new [&]() => { ok = doc.Read(input) case .Ok; }, 256 * 1024);
+		thread.Start(false);
+		thread.Join();
+		Test.Assert(ok);
+		let node = doc.Nodes.First;
+		Test.Assert(node.GetString(0) == scope $"{line}\nb");
+		Test.Assert(node.GetString(1) == scope $"{line}\t\nbc");
+	}
+
 	static void AssertCanonical(StringView input, StringView expected)
 	{
 		let output = scope String();

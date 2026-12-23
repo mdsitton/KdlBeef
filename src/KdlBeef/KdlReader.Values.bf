@@ -402,8 +402,9 @@ extension KdlReaderCore<TCursor>
 				char8 b = mData[mPos];
 				if (b == '\\')
 				{
-					// An escaped character, which may be a quote, cannot close the string
-					mPos += 2;
+					// An escaped character, which may be a quote, cannot close the string (the input may
+					// end before it)
+					mPos += Avail(mPos + 1) ? 2 : 1;
 					continue;
 				}
 				if (b == '"' && PeekAt(1) == '"' && PeekAt(2) == '"')
@@ -439,7 +440,9 @@ extension KdlReaderCore<TCursor>
 		StringView text = body;
 		if (escapes && body.Contains('\\'))
 		{
-			let resolved = scope:: String(body.Length);
+			// (On the heap past a small size: the string is as long as the input allows, the stack is not)
+			let resolved = scope:: String(256);
+			resolved.Reserve(body.Length);
 			ResolveWhitespaceEscapes(body, resolved);
 			text = resolved;
 		}
@@ -464,8 +467,10 @@ extension KdlReaderCore<TCursor>
 		if (!IsAllSpace(prefix))
 			return .Err(Fail(.InvalidMultiLineString, "A multi-line string's closing `\"\"\"` must be on its own line, after only whitespace", bodyOffset >= 0 ? bodyOffset + lastLineStart : start));
 
-		String joined = escapes ? scope:: String(length) : buffer;
+		String joined = escapes ? scope:: String(256) : buffer;
 		joined.Clear();
+		if (escapes)
+			joined.Reserve(length);
 		int lineStart = 0;
 		while (lineStart < lastLineStart)
 		{

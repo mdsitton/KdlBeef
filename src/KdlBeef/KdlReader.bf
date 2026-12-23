@@ -181,6 +181,8 @@ public class KdlReader
 	internal bool NodeTerminated => mStreaming ? mStream.mEndTerminated : mBytes.mEndTerminated;
 	/// EndNode: the node ended inside a `//` comment the end of the input closed.
 	internal bool NodeEndsInComment => mStreaming ? mStream.mEndInComment : mBytes.mEndInComment;
+	/// EndNode: the node ended in a line continuation the end of the input closed.
+	internal bool NodeEndsInContinuation => mStreaming ? mStream.mOpenContinuation : mBytes.mOpenContinuation;
 
 	/// The line and column of an offset at or after the current event's start (Positions).
 	internal bool Locate(int offset, out int line, out int column)
@@ -313,6 +315,9 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 	/// EndNode: the node ended in a `//` comment that the end of the input closed: a `}` written after
 	/// it would be inside the comment.
 	internal bool mEndInComment;
+	/// A line continuation (with its `//` comment, if any) was closed by the end of the input, so nothing
+	/// follows it: a newline written after it would belong to the continuation.
+	internal bool mOpenContinuation;
 	/// Just past the last name, value or `}` read (slashdashed ones included).
 	int mLastTokenEnd;
 
@@ -359,6 +364,7 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 		mBlockOpenEnd = -1;
 		mPendingBlockOpen = -1;
 		mBlockCloseEnd = -1;
+		mOpenContinuation = false;
 		mInputFailed = false;
 		mNodeCount = 0;
 		mErrors = .(config.CollectErrors, config.MaxErrors);
@@ -538,6 +544,8 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 					mPos += SpaceAt(mPos);
 				if (Avail(mPos))
 					mPos += Math.Max(NewlineAt(mPos), 0);
+				else
+					mOpenContinuation = true;
 			default:
 				mPos++;
 			}
@@ -555,7 +563,8 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 			char8 c = mData[mPos];
 			if (c == '\\' && hashes == 0)
 			{
-				mPos += 2;
+				// With the character it escapes, if there is one
+				mPos += Avail(mPos + 1) ? 2 : 1;
 				continue;
 			}
 			if (!multiLine && NewlineAt(mPos) > 0)
@@ -1191,7 +1200,7 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 			if (Avail(mPos))
 			{
 				if (mData[mPos] == '/' && PeekAt(1) == '/')
-					SkipSingleLineComment();
+					mOpenContinuation = !SkipSingleLineComment();
 				else
 				{
 					int n = NewlineAt(mPos);
@@ -1204,6 +1213,8 @@ internal class KdlReaderCore<TCursor> where TCursor : IInputCursor
 					mPos += n;
 				}
 			}
+			else
+				mOpenContinuation = true;
 			any = true;
 		}
 	}

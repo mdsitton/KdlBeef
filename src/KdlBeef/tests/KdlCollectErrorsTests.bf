@@ -97,6 +97,50 @@ static class KdlCollectErrorsTests
 		Test.Assert(doc.Errors.Length == 2 && doc.Errors[1].mKind == .ResourceLimitExceeded);
 	}
 
+	/// A backslash in a string recovery steps over can be the last byte of the input, or of a stream's
+	/// window: the reader never goes past what it has.
+	[Test]
+	public static void Recovery_BackslashAtTheEndOfTheWindow()
+	{
+		// At the end of the input: the document ends there, not a byte after it
+		for (let input in StringView[]("n ] \"abc\\", "n ] \"\"\"\nabc\\", "n \"\"\"\nabc\\", "n \"abc\\"))
+		{
+			// (With a byte after the input that must not be read)
+			let text = scope String()..Append(input)..Append('Z');
+			let doc = scope KdlDocument();
+			doc.ReadConfig.MetadataMode = .PreserveStyle;
+			ReadCollecting(doc, StringView(text, 0, input.Length));
+			Test.Assert(doc.Errors.Length == 1);
+			let written = doc.Write(.. scope .());
+			Test.Assert(!written.Contains('Z'), written);
+			let reader = scope KdlReader(StringView(text, 0, input.Length), doc.ReadConfig);
+			while (true)
+			{
+				if (reader.Next() case .Ok(let event) && event == .EndOfDocument)
+					break;
+			}
+			Test.Assert(reader.Offset == input.Length, scope $"{reader.Offset} of {input.Length}");
+		}
+		// At every place in a window
+		for (int buffer in 16...20)
+		{
+			for (int padding in 0...40)
+			{
+				let input = scope String()..Append("n ] \"");
+				input.Append('x', padding);
+				input.Append("\\\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"\nlast 1\n");
+				let expected = ReadCollecting(scope KdlDocument(), input);
+				let doc = scope KdlDocument();
+				doc.ReadConfig.CollectErrors = true;
+				doc.ReadConfig.StreamBufferBytes = buffer;
+				doc.Read(scope KdlStreamTests.TrickleStream(input, 7)).IgnoreError();
+				Test.Assert(doc.Errors.Length == 1 && doc.Errors[0].mOffset == expected.Errors[0].mOffset);
+				let output = doc.Write(.. scope .());
+				Test.Assert(output == "n\nlast 1\n" && output == expected.Write(.. scope .()), output);
+			}
+		}
+	}
+
 	[Test]
 	public static void Reader_ContinuesAfterAnError()
 	{
