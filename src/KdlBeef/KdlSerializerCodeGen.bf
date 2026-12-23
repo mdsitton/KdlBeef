@@ -806,7 +806,7 @@ public static class KdlSerializerCodeGen
 			code.AppendF("{}switch ({})\n{}{{\n", indent, source, indent);
 			for (let field in type.GetFields())
 			{
-				if (!field.IsEnumCase)
+				if (!field.IsEnumCase || EnumEmit.RepeatsAValue(type, field))
 					continue;
 				code.AppendF("{}case .{}: _w.Set(.String(", indent, field.Name);
 				AppendLiteral(code, ApplyNaming(field.Name, naming, .. scope .()));
@@ -1354,7 +1354,7 @@ public static class KdlSerializerCodeGen
 			code.AppendF("{0}StringView {1};\n{0}switch (_kv{2}.key)\n{0}{{\n", inner, keyName, depth);
 			for (let field in keyType.GetFields())
 			{
-				if (!field.IsEnumCase)
+				if (!field.IsEnumCase || EnumEmit.RepeatsAValue(keyType, field))
 					continue;
 				code.AppendF("{}case .{}: {} = ", inner, field.Name, keyName);
 				AppendLiteral(code, ApplyNaming(field.Name, naming, .. scope .()));

@@ -152,6 +152,17 @@ class Numbers
 	public List<uint64> Values ~ delete _;
 }
 
+[AllowDuplicates]
+enum Port { Web = 80, Http = 80, Tls = 443 }
+
+[KdlObject]
+class Ports
+{
+	public Port Port;
+	public List<Port> List ~ delete _;
+	public Dictionary<Port, Port> Map ~ delete _;
+}
+
 [KdlObject]
 class Item
 {
@@ -547,6 +558,21 @@ static class KdlSerializerTests
 		let button = scope Button();
 		button.Align = (Align)9;
 		Test.Assert(button.KdlWrite(scope KdlDocument().Root.AddChild("button")) case .Err(let error) && error.mKind == .InvalidValue && error.mMessage.Contains("align"));
+	}
+
+	/// Two cases of one value: both names are read, the first is written.
+	[Test]
+	public static void Enums_WithRepeatedValues()
+	{
+		let ports = scope Ports();
+		let doc = scope KdlDocument();
+		Test.Assert(doc.Read("ports port=http {\n    list http tls\n    map {\n        http http\n    }\n}\n") case .Ok);
+		Test.Assert(ports.KdlRead(doc.Nodes.First) case .Ok);
+		Test.Assert(ports.Port == .Web && ports.List[0] == .Web && ports.Map[.Http] == .Web);
+		let written = scope KdlDocument();
+		Test.Assert(ports.KdlWrite(written.Root.AddChild("ports")) case .Ok);
+		let output = written.Write(.. scope String());
+		Test.Assert(output == "ports port=web {\n    list web tls\n    map {\n        web web\n    }\n}\n", output);
 	}
 
 	/// A struct item that fails midway is in the list with what it read, for the list's owner to free
