@@ -203,6 +203,28 @@ class Bad
 }
 #endif
 
+// FIXTURE EnumCaseCollision: [KdlObject] Fixtures.Bad.ports: the cases HttpPort and HTTPPort of Fixtures.Port are both named "http-port"
+#if FIXTURE_EnumCaseCollision
+enum Port { HttpPort, HTTPPort }
+
+[KdlObject]
+class Bad
+{
+	public Dictionary<String, List<Port>> ports;
+}
+#endif
+
+// FIXTURE EnumKeyCollision: [KdlObject] Fixtures.Bad.names: the cases HttpPort and HTTPPort of Fixtures.Port are both named "http-port"
+#if FIXTURE_EnumKeyCollision
+enum Port { HttpPort, HTTPPort }
+
+[KdlObject]
+class Bad
+{
+	public Dictionary<Port, String> names;
+}
+#endif
+
 // FIXTURE ChildrenWithoutTypes: [KdlChildren] found no [KdlObject] type
 #if FIXTURE_ChildrenWithoutTypes
 interface IShape

@@ -43,7 +43,9 @@ namespace KdlBeef;
 /// Reading fills an existing object: a missing property, argument or child leaves its field as it was
 /// (unless [KdlRequired]); `#null` counts as missing. A String, object or List field that is null when
 /// read gets a new instance, which the object then owns (declare such fields with `~ delete _` or a
-/// container delete). Writing updates the node in place: values set, children written into the
+/// container delete). A struct has no destructor: what a read made in it is deleted by its generated
+/// `KdlRelease()`, which reading a List or Dictionary again calls for the items it replaces; the owner of
+/// a struct, or of a container of them, calls it at the end. Writing updates the node in place: values set, children written into the
 /// existing ones, so a document read with PreserveStyle keeps its formatting and comments.
 [AttributeUsage(.Class | .Struct)]
 public struct KdlObjectAttribute : Attribute, IComptimeTypeApply

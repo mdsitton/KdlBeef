@@ -107,6 +107,14 @@ public static class KdlSerializerCodeGen
 		code.AppendF("}}\npublic {}Result<void, KdlBeef.KdlParseError> KdlWrite(KdlBeef.KdlNode _node)\n{{\n", hide);
 		AppendPart(code, open, 1, "return .Ok;\n");
 		code.Append("}\n");
+		if (type.IsValueType)
+		{
+			// A struct has no destructor: what a read made in it is deleted by this, which reads call for
+			// the items and values they replace, and the owner of a struct (or of a List of them) calls
+			code.Append("public void KdlRelease()\n{\n");
+			AppendPart(code, open, 5, "\n");
+			code.Append("}\n");
+		}
 		Compiler.EmitAddInterface(type, typeof(IKdlSerializable));
 		Compiler.EmitTypeBody(type, code);
 	}
@@ -131,7 +139,7 @@ public static class KdlSerializerCodeGen
 	/// the [Comptime] entry Emit put into the type, so lookups see the user's project).
 	/// @param type The [KdlObject] type.
 	/// @param part 0: KdlRead, 1: KdlWrite, 2: KdlClaimedNames_, 3: KdlArgumentsStart, 4:
-	/// KdlClaimedChildNames.
+	/// KdlClaimedChildNames, 5: KdlRelease (structs).
 	/// @param args Unused.
 	/// @return The code.
 	[Comptime]
@@ -141,6 +149,16 @@ public static class KdlSerializerCodeGen
 		if (type.GetCustomAttribute<KdlObjectAttribute>() case .Ok(let attribute))
 			naming = attribute.Naming;
 		let ownerName = type.GetFullName(.. scope .());
+		if (part == 5)
+		{
+			let release = new String();
+			for (let field in type.GetFields())
+			{
+				if (IsSerialized(type, field))
+					EmitDeleteOwned(release, "\t", scope $"this.{field.Name}", field.FieldType, field.HasCustomAttribute<KdlUseConverterAttribute>(), 0);
+			}
+			return release;
+		}
 		bool baseIsObject = BaseIsObject(type);
 		let read = new String();
 		let write = scope String();
@@ -249,6 +267,24 @@ public static class KdlSerializerCodeGen
 		}
 	}
 
+	/// Stops the build when two cases of an enum in the field's type (its own, or in Lists and Dictionaries,
+	/// keys included) have one name under the naming: it would read back as the first.
+	[Comptime]
+	static void CheckEnumNames(Type type, Type useConverter, StringView ownerName, StringView fieldName, KdlNaming naming)
+	{
+		if (let element = ListElement(type))
+			CheckEnumNames(element, useConverter, ownerName, fieldName, naming);
+		else if (let value = DictionaryValue(type))
+		{
+			let key = DictionaryKey(type);
+			if (key.IsEnum && !key.IsUnion)
+				EnumEmit.CheckNames("[KdlObject]", ownerName, fieldName, key, PolicyOf(naming));
+			CheckEnumNames(value, useConverter, ownerName, fieldName, naming);
+		}
+		else if (LeafKind(type, useConverter, ?) == .Enum)
+			EnumEmit.CheckNames("[KdlObject]", ownerName, fieldName, type, PolicyOf(naming));
+	}
+
 	/// Classifies a field of the type being generated and picks its role, stopping the build (naming the
 	/// field) for a type or role attribute that cannot work.
 	[Comptime]
@@ -273,6 +309,7 @@ public static class KdlSerializerCodeGen
 		if (field.GetCustomAttribute<KdlUseConverterAttribute>() case .Ok(let use))
 			useConverter = use.mConverter;
 		plan.mUseConverter = useConverter;
+		CheckEnumNames(fieldType, useConverter, ownerName, field.Name, naming);
 		kind = LeafKind(fieldType, useConverter, out converter);
 		plan.mKind = kind;
 		plan.mConverter = converter;
@@ -813,15 +850,37 @@ public static class KdlSerializerCodeGen
 		code.Append("\t}\n");
 	}
 
-	/// Clears a List field whose items are about to be replaced, deleting owned object items.
+	/// Clears a List field whose items are about to be replaced, deleting owned items (`converted`: a
+	/// converter reads them, so a struct's content is its business).
 	[Comptime]
-	static void EmitReplaceList(String code, StringView indent, StringView name, Type listType, Type element)
+	static void EmitReplaceList(String code, StringView indent, StringView name, Type listType, Type element, bool converted)
 	{
 		code.AppendF("{0}if (this.{1} == null)\n{0}\tthis.{1} = {2};\n", indent, name, NewExpr(listType.GetFullName(.. scope .()), "", .. scope .()));
 		// Without an allocator the list owns its object items: delete them before replacing
-		if (!element.IsValueType)
-			code.AppendF("{0}if (_alloc == null)\n{0}{{\n{0}\tfor (let _old in this.{1})\n{0}\t\tdelete _old;\n{0}}}\n", indent, name);
+		if (Owns(element, converted))
+		{
+			code.AppendF("{0}if (_alloc == null)\n{0}{{\n{0}\tfor (let _old in this.{1})\n{0}\t{{\n", indent, name);
+			EmitDeleteOwned(code, scope $"{indent}\t\t", "_old", element, converted, 0);
+			code.AppendF("{0}\t}}\n{0}}}\n", indent);
+		}
 		code.AppendF("{}this.{}.Clear();\n", indent, name);
+	}
+
+	/// Whether a value of `type` holds what a read creates, to delete when it is replaced: a class, a String
+	/// or a container, or a [KdlObject] struct with a field that does (not one a converter reads).
+	[Comptime]
+	static bool Owns(Type type, bool converted)
+	{
+		if (!type.IsValueType)
+			return true;
+		if (converted || !type.HasCustomAttribute<KdlObjectAttribute>() || FindRegisteredConverter(type) != null)
+			return false;
+		for (let field in type.GetFields())
+		{
+			if (IsSerialized(type, field) && Owns(field.FieldType, field.HasCustomAttribute<KdlUseConverterAttribute>()))
+				return true;
+		}
+		return false;
 	}
 
 	[Comptime]
@@ -844,7 +903,7 @@ public static class KdlSerializerCodeGen
 				code.AppendF("\t\tif (!_found)\n\t\t\t_found = Try!(KdlBeef.KdlBind.FindChild(_node, {}, {}, out _args));\n", aliases[a], (a == aliases.Count - 1) ? req : "false");
 			code.Append("\t\tint _from = 0;\n\t\tif (_found)\n\t\t{\n");
 		}
-		EmitReplaceList(code, "\t\t\t", name, listType, element);
+		EmitReplaceList(code, "\t\t\t", name, listType, element, kind == .Converter);
 		code.Append("\t\t\tfor (let _r in KdlBeef.KdlBind.Arguments(_args, _from))\n\t\t\t{\n");
 		EmitConvert(code, "\t\t\t\t", scope $"this.{name}", true, element, kind, converter, naming);
 		code.Append("\t\t\t}\n\t\t}\n\t}\n");
@@ -901,7 +960,7 @@ public static class KdlSerializerCodeGen
 	static void EmitReadObjects(String code, StringView name, StringView rawName, StringView elementName, bool required, Type listType, Type element)
 	{
 		code.AppendF("\tif (KdlBeef.KdlBind.CountChildren(_node, {}) > 0)\n\t{{\n", elementName);
-		EmitReplaceList(code, "\t\t", name, listType, element);
+		EmitReplaceList(code, "\t\t", name, listType, element, false);
 		code.AppendF("\t\tfor (let _c in _node.Children)\n\t\t{{\n\t\t\tif (_c.Name != {})\n\t\t\t\tcontinue;\n", elementName);
 		let typeName = element.GetFullName(.. scope .());
 		// Added before reading, so that what it read is in the list, for its owner to free, even if reading
@@ -933,7 +992,7 @@ public static class KdlSerializerCodeGen
 	static void EmitReadChildren(String code, StringView ownerName, StringView name, Type listType, Type element, StringView claimedExpr)
 	{
 		code.Append("\t{\n");
-		EmitReplaceList(code, "\t\t", name, listType, element);
+		EmitReplaceList(code, "\t\t", name, listType, element, false);
 		code.AppendF("\t\tfor (let _c in _node.Children)\n\t\t{{\n\t\t\tif (KdlBeef.KdlBind.IsClaimed(_c.Name, {}))\n\t\t\t\tcontinue;\n", claimedExpr);
 		// Written here, in the mixin stage: every item type is complete (they may derive from the type
 		// being generated, a Container holding Rows and Columns), and the subtype lookup sees the user's
@@ -981,34 +1040,38 @@ public static class KdlSerializerCodeGen
 	}
 
 	/// Appends the deletion of an owned value `expr` of `type` (a container's item or value being
-	/// replaced): Strings and class objects are deleted, containers with what they own (String keys,
-	/// reference-type items and values, recursively); value types need nothing. `depth` keeps the loop
-	/// variables of nested containers apart.
+	/// replaced): Strings and class objects are deleted, containers with what they own (String keys, items
+	/// and values, recursively), and a struct releases what a read made in it (Owns). `converted`: the
+	/// scalars at the leaves are a converter's. `depth` keeps the loop variables of nested containers apart.
 	[Comptime]
-	static void EmitDeleteOwned(String code, StringView indent, StringView expr, Type type, int depth)
+	static void EmitDeleteOwned(String code, StringView indent, StringView expr, Type type, bool converted, int depth)
 	{
 		if (type.IsValueType)
+		{
+			if (Owns(type, converted))
+				code.AppendF("{}({}).KdlRelease();\n", indent, expr);
 			return;
+		}
 		// A container item or value may be null (writing skips a null one): nothing to enumerate then,
 		// and `delete null` does nothing
 		if (let element = ListElement(type))
 		{
-			if (!element.IsValueType)
+			if (Owns(element, converted))
 			{
 				code.AppendF("{0}if (({2}) != null)\n{0}{{\n{0}\tfor (let _x{1} in ({2}))\n{0}\t{{\n", indent, depth, expr);
-				EmitDeleteOwned(code, scope $"{indent}\t\t", scope $"_x{depth}", element, depth + 1);
+				EmitDeleteOwned(code, scope $"{indent}\t\t", scope $"_x{depth}", element, converted, depth + 1);
 				code.AppendF("{0}\t}}\n{0}}}\n", indent);
 			}
 		}
 		else if (let value = DictionaryValue(type))
 		{
 			bool ownsKeys = DictionaryKey(type) == typeof(String);
-			if (ownsKeys || !value.IsValueType)
+			if (ownsKeys || Owns(value, converted))
 			{
 				code.AppendF("{0}if (({2}) != null)\n{0}{{\n{0}\tfor (let _x{1} in ({2}))\n{0}\t{{\n", indent, depth, expr);
 				if (ownsKeys)
 					code.AppendF("{}\t\tdelete _x{}.key;\n", indent, depth);
-				EmitDeleteOwned(code, scope $"{indent}\t\t", scope $"_x{depth}.value", value, depth + 1);
+				EmitDeleteOwned(code, scope $"{indent}\t\t", scope $"_x{depth}.value", value, converted, depth + 1);
 				code.AppendF("{0}\t}}\n{0}}}\n", indent);
 			}
 		}
@@ -1106,10 +1169,10 @@ public static class KdlSerializerCodeGen
 		let deleteOwned = scope String();
 		if (let element = ListElement(type))
 		{
-			if (!element.IsValueType)
+			if (Owns(element, useConverter != null))
 			{
 				deleteOwned.AppendF("{0}\t\tfor (let _o{1} in {2})\n{0}\t\t{{\n", i, depth, target);
-				EmitDeleteOwned(deleteOwned, scope $"{i}\t\t\t", scope $"_o{depth}", element, depth + 1);
+				EmitDeleteOwned(deleteOwned, scope $"{i}\t\t\t", scope $"_o{depth}", element, useConverter != null, depth + 1);
 				deleteOwned.AppendF("{}\t\t}}\n", i);
 			}
 		}
@@ -1117,12 +1180,12 @@ public static class KdlSerializerCodeGen
 		{
 			bool ownsKeys = DictionaryKey(type) == typeof(String);
 			let value = DictionaryValue(type);
-			if (ownsKeys || !value.IsValueType)
+			if (ownsKeys || Owns(value, useConverter != null))
 			{
 				deleteOwned.AppendF("{0}\t\tfor (let _o{1} in {2})\n{0}\t\t{{\n", i, depth, target);
 				if (ownsKeys)
 					deleteOwned.AppendF("{}\t\t\tdelete _o{}.key;\n", i, depth);
-				EmitDeleteOwned(deleteOwned, scope $"{i}\t\t\t", scope $"_o{depth}.value", value, depth + 1);
+				EmitDeleteOwned(deleteOwned, scope $"{i}\t\t\t", scope $"_o{depth}.value", value, useConverter != null, depth + 1);
 				deleteOwned.AppendF("{}\t\t}}\n", i);
 			}
 		}
@@ -1147,7 +1210,7 @@ public static class KdlSerializerCodeGen
 				let elementTypeName = element.GetFullName(.. scope .());
 				code.AppendF("{0}for (let _c{1} in {2}.Children)\n{0}{{\n{0}\tif (_c{1}.Name != {3})\n{0}\t\tcontinue;\n", i, depth, node, elementName);
 				if (element.IsValueType)
-					code.AppendF("{0}\t{1} _o{2} = .();\n{0}\tTry!(_o{2}.KdlRead(_c{2}, _alloc));\n{0}\t_l{2}.Add(_o{2});\n", i, elementTypeName, depth);
+					code.AppendF("{0}\t_l{1}.Add(.());\n{0}\tTry!(_l{1}[_l{1}.Count - 1].KdlRead(_c{1}, _alloc));\n", i, depth);
 				else
 					code.AppendF("{0}\tlet _o{1} = {2};\n{0}\t_l{1}.Add(_o{1});\n{0}\tTry!(_o{1}.KdlRead(_c{1}, _alloc));\n", i, depth, NewExpr(elementTypeName, "", .. scope .()));
 				code.AppendF("{}}}\n", i);
@@ -1179,7 +1242,7 @@ public static class KdlSerializerCodeGen
 			code.AppendF("{0}if (_m{1}.TryAdd(_key{1}, let _kp{1}, let _vp{1}))\n{0}\t*_kp{1} = _key{1};\n", inner, depth);
 		}
 		// A repeated key: the last one wins, the earlier value goes
-		let deleteOld = EmitDeleteOwned(.. scope .(), scope $"{inner}\t", scope $"*_vp{depth}", value, depth + 1);
+		let deleteOld = EmitDeleteOwned(.. scope .(), scope $"{inner}\t", scope $"*_vp{depth}", value, useConverter != null, depth + 1);
 		if (!deleteOld.IsEmpty)
 			code.AppendF("{0}else if (_alloc == null)\n{0}{{\n{1}{0}}}\n", inner, deleteOld);
 		code.AppendF("{}*_vp{} = {};\n", inner, depth, (valueKind == .Object && value.IsValueType) ? ".()" : "default");

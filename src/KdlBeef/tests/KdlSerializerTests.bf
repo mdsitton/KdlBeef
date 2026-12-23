@@ -123,7 +123,27 @@ struct Person
 [KdlObject]
 class People
 {
-	public List<Person> List ~ { if (_ != null) { for (let person in _) delete person.Name; delete _; } };
+	public List<Person> List ~ { if (_ != null) { for (let person in _) person.KdlRelease(); delete _; } };
+}
+
+/// Structs in every kind of container, and in a struct (one that holds a List of itself)
+[KdlObject]
+struct Team
+{
+	public String Title;
+	public Person Lead;
+	public List<Person> Members;
+	public Dictionary<String, Person> ByRole;
+	public List<List<Person>> Groups;
+	public List<Team> Sub;
+	public int32 Size;
+}
+
+[KdlObject]
+class Teams
+{
+	public Team Main ~ _.KdlRelease();
+	public Dictionary<String, Team> Other ~ { if (_ != null) { for (let entry in _) { delete entry.key; entry.value.KdlRelease(); } delete _; } };
 }
 
 [KdlObject]
@@ -537,6 +557,51 @@ static class KdlSerializerTests
 		let people = scope People();
 		Test.Assert(KdlSerializer.Read("person name=\"a name long enough to be on the heap by itself\" age=1\nperson name=\"another name as long as that, or longer\" age=x\n", people) case .Err);
 		Test.Assert(people.List.Count == 2 && people.List[0].Age == 1 && people.List[1].Name.StartsWith("another"));
+	}
+
+	/// Reading again replaces what structs hold too: nothing of the first read is left behind (test-leaks.sh
+	/// finds it otherwise), nor deleted twice.
+	[Test]
+	public static void Structs_ReadAgain()
+	{
+		static void Team(String output, StringView name, StringView indent, int depth)
+		{
+			void Person(StringView node, StringView extra, StringView more)
+			{
+				output.AppendF("{}{}{} name=\"{} of {}, a name long enough for the heap\" age=3\n", indent, more, node, extra, name);
+			}
+			output.AppendF("{}title \"the title of {}, long enough for the heap\"\n", indent, name);
+			Person("lead", "the lead", "");
+			output.AppendF("{}members {{\n", indent);
+			Person("person", "one", "\t");
+			Person("person", "two", "\t");
+			output.AppendF("{0}}}\n{0}by-role {{\n", indent);
+			Person("first", "a role", "\t");
+			Person("first", "the same role", "\t");
+			output.AppendF("{0}}}\n{0}groups {{\n{0}\t- {{\n", indent);
+			Person("person", "a member", "\t\t");
+			output.AppendF("{0}\t}}\n{0}}}\n", indent);
+			if (depth == 0)
+				return;
+			output.AppendF("{}sub {{\n{}\tteam {{\n", indent, indent);
+			Team(output, scope $"{name}'s sub", scope $"{indent}\t\t", depth - 1);
+			output.AppendF("{0}\t}}\n{0}}}\n", indent);
+		}
+		let text = scope String("main {\n");
+		Team(text, "main", "\t", 2);
+		text.Append("}\nother {\n\ta {\n");
+		Team(text, "a", "\t\t", 1);
+		text.Append("\t}\n\ta {\n");
+		Team(text, "the second a", "\t\t", 1);
+		text.Append("\t}\n}\n");
+		let teams = scope Teams();
+		for (int i < 3)
+		{
+			let result = KdlSerializer.Read(text, teams);
+			if (result case .Err(let error))
+				Test.FatalError(scope $"{error}\n{text}");
+			Test.Assert(teams.Main.Lead.Name.StartsWith("the lead of main"));
+		}
 	}
 
 	/// Values beyond int64 are written through a text of their own each: in a loop, not on the stack.
