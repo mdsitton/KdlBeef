@@ -86,6 +86,26 @@ class Panel : Widget
 	[KdlChildren] public List<Widget> Items ~ DeleteContainerAndItems!(_);
 }
 
+/// A property (`label=x`) named as a child item's node (`label "x"`)
+[KdlObject]
+class Form
+{
+	public String Label ~ delete _;
+	[KdlChildren] public List<Widget> Items ~ DeleteContainerAndItems!(_);
+}
+
+[KdlObject]
+class TitledForm : Form
+{
+	public String Title ~ delete _;
+}
+
+[KdlObject]
+class Numbers
+{
+	public List<uint64> Values ~ delete _;
+}
+
 [KdlObject]
 class Item
 {
@@ -389,6 +409,55 @@ static class KdlSerializerTests
 		Test.Assert(config.KdlWrite(doc.Root) case .Ok);
 		let text = doc.Write(.. scope .());
 		Test.Assert(text == "limits {\n    // the CPU cap\n    cpu 0x20\n    memory 512 // MB\n    disk 100\n}\n", text);
+	}
+
+	/// A property's key is a child name at the document root only: in a node, children of that name are
+	/// [KdlChildren] items.
+	[Test]
+	public static void Children_NamedAsAProperty()
+	{
+		StringView input = "label=\"the form\" { label \"first\"; button \"ok\"; }";
+		let doc = scope KdlDocument();
+		Test.Assert(doc.Read(scope $"form {input}") case .Ok);
+		let form = scope Form();
+		Test.Assert(form.KdlRead(doc.Nodes.First) case .Ok);
+		Test.Assert(form.Label == "the form" && form.Items.Count == 2);
+		Test.Assert(((Label)form.Items[0]).Text == "first" && ((Button)form.Items[1]).Label == "ok");
+		for (int write < 3)
+			Test.Assert(form.KdlWrite(doc.Nodes.First) case .Ok);
+		Test.Assert(doc.Nodes.First.Children.Count == 2);
+		let again = scope Form();
+		Test.Assert(again.KdlRead(doc.Nodes.First) case .Ok);
+		Test.Assert(again.Label == "the form" && again.Items.Count == 2);
+		// A subclass's property too, for the list in its base
+		let titled = scope TitledForm();
+		Test.Assert(doc.Read("form title=t { label a; }") case .Ok);
+		Test.Assert(titled.KdlRead(doc.Nodes.First) case .Ok);
+		Test.Assert(titled.Title == "t" && titled.Items.Count == 1);
+
+		// At the root the property is the child node `label`
+		let root = scope Form();
+		Test.Assert(KdlSerializer.Read("label \"the form\"\nbutton \"ok\"\n", root) case .Ok);
+		Test.Assert(root.Label == "the form" && root.Items.Count == 1);
+	}
+
+	/// Values beyond int64 are written through a text of their own each: in a loop, not on the stack.
+	[Test]
+	public static void Lists_ManyUnsignedValues()
+	{
+		let numbers = scope Numbers();
+		numbers.Values = new .();
+		for (int i < 300000)
+			numbers.Values.Add(uint64.MaxValue - (uint64)i);
+		KdlDocument doc = scope .();
+		bool ok = false;
+		let thread = scope System.Threading.Thread(new [&]() => { ok = numbers.KdlWrite(doc.Root) case .Ok; }, 512 * 1024);
+		thread.Start(false);
+		thread.Join();
+		Test.Assert(ok);
+		let back = scope Numbers();
+		Test.Assert(back.KdlRead(doc.Root) case .Ok);
+		Test.Assert(back.Values.Count == 300000 && back.Values[299999] == uint64.MaxValue - 299999);
 	}
 
 	[Test]

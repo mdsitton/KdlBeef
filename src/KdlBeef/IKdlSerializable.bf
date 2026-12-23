@@ -12,7 +12,8 @@ public interface IKdlSerializable
 	/// @brief Fill this object's fields from `node` (the document's Root for a whole document).
 	/// @param node The node to read.
 	/// @param allocator Where the objects the read creates (Strings, nested objects, Lists) come from,
-	/// for example a `scope BumpAllocator`; null for the heap, and then this object owns them.
+	/// for example a `scope BumpAllocator`; null for the heap, and then this object owns them. With an
+	/// allocator the types read declare their fields without `~ delete _` (see KdlSerializer.Read).
 	/// @return .Ok, or the first error, located in the source when the document has positions.
 	Result<void, KdlParseError> KdlRead(KdlNode node, ITypedAllocator allocator = null) mut;
 

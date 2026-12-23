@@ -17,7 +17,9 @@ public static class KdlSerializer
 	/// @param target The object to fill; fields whose values are absent keep theirs.
 	/// @param config Read settings; metadata below Positions is raised to Positions, for error locations.
 	/// @param allocator Where created Strings, objects and Lists come from (for example a
-	/// `scope BumpAllocator`), or null for the heap, when the object owns them.
+	/// `scope BumpAllocator`), or null for the heap, when the object owns them. Types read with an
+	/// allocator, `target`'s and those under it, declare their fields without `~ delete _`: what the
+	/// read creates belongs to the allocator, and a destructor would free it again (heap corruption).
 	/// @return .Ok, or the first error.
 	public static Result<void, KdlParseError> Read<T>(StringView text, T target, KdlReadConfig config = .(), ITypedAllocator allocator = null) where T : class, IKdlSerializable
 	{

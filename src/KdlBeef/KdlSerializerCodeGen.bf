@@ -92,10 +92,13 @@ public static class KdlSerializerCodeGen
 		code.AppendF("static {}System.StringView[] sKdlClaimed = KdlClaimedNames_() ~ delete _;\nstatic {}System.StringView[] KdlClaimedNames_()\n{{\n", hide, hide);
 		AppendPart(code, open, 2, "return null;\n");
 		code.Append("}\n");
+		StringView overriding = type.IsValueType ? "static" : baseIsObject ? "override" : "virtual";
+		code.AppendF("protected {} Span<StringView> KdlClaimedChildNames(bool _root)\n{{\n", overriding);
+		AppendPart(code, open, 4, "return default;\n");
+		code.Append("}\n");
 		if (!type.IsValueType)
 		{
-			StringView overriding = baseIsObject ? "override" : "virtual";
-			code.AppendF("protected {} Span<StringView> KdlClaimedChildNames => sKdlClaimed;\nprotected {} int KdlArgumentsStart\n{{\n\tget\n\t{{\n", overriding, overriding);
+			code.AppendF("protected {} int KdlArgumentsStart\n{{\n\tget\n\t{{\n", overriding);
 			AppendPart(code, open, 3, "return 0;\n");
 			code.Append("\t}\n}\n");
 		}
@@ -127,7 +130,8 @@ public static class KdlSerializerCodeGen
 	/// @brief The body of one generated member of `type`, mixed in when the member is compiled (through
 	/// the [Comptime] entry Emit put into the type, so lookups see the user's project).
 	/// @param type The [KdlObject] type.
-	/// @param part 0: KdlRead, 1: KdlWrite, 2: KdlClaimedNames_, 3: KdlArgumentsStart.
+	/// @param part 0: KdlRead, 1: KdlWrite, 2: KdlClaimedNames_, 3: KdlArgumentsStart, 4:
+	/// KdlClaimedChildNames.
 	/// @param args Unused.
 	/// @return The code.
 	[Comptime]
@@ -148,7 +152,7 @@ public static class KdlSerializerCodeGen
 
 		// 1. The chain's shared places (argument positions, claimed child names), checked for conflicts
 		let claimed = scope String();
-		ScanChain(type, naming, ownerName, let nextArgument, claimed, let claimedCount);
+		ScanChain(type, naming, ownerName, let nextArgument, claimed, let claimedChildren);
 		if (part == 2)
 		{
 			read.Clear();
@@ -161,7 +165,14 @@ public static class KdlSerializerCodeGen
 			read.AppendF("return {};\n", nextArgument);
 			return read;
 		}
-		StringView claimedExpr = type.IsValueType ? "sKdlClaimed" : "this.KdlClaimedChildNames";
+		if (part == 4)
+		{
+			// The child names come first; property keys are child nodes too at the document root only
+			read.Clear();
+			read.AppendF("return Span<StringView>(sKdlClaimed, 0, _root ? sKdlClaimed.Count : {});\n", claimedChildren);
+			return read;
+		}
+		StringView claimedExpr = type.IsValueType ? "KdlClaimedChildNames(_node.IsDocumentRoot)" : "this.KdlClaimedChildNames(_node.IsDocumentRoot)";
 		let argumentsStart = scope String();
 		if (type.IsValueType)
 			argumentsStart.AppendF("{}", nextArgument);
@@ -332,10 +343,11 @@ public static class KdlSerializerCodeGen
 	/// [KdlArguments] or [KdlChildren], several role attributes on a field, and two properties or two
 	/// child nodes with one name.
 	[Comptime]
-	static void ScanChain(Type type, KdlNaming naming, StringView ownerName, out int nextArgument, String claimed, out int claimedCount)
+	static void ScanChain(Type type, KdlNaming naming, StringView ownerName, out int nextArgument, String claimed, out int claimedChildren)
 	{
 		nextArgument = 0;
-		claimedCount = 0;
+		claimedChildren = 0;
+		let claimedProperties = scope String();
 		int childrenLists = 0;
 		String argumentsField = null;
 		// The field that maps each argument index, property key and child name ("Type.Field")
@@ -406,13 +418,19 @@ public static class KdlSerializerCodeGen
 						if (used.TryGetValue(claim, let other))
 							FailType(ownerName, scope $"{(used == properties) ? "the property" : "the child node"} `{claim}` is mapped by both {other} and {fieldPath} (the name comes from [KdlName] or the field's name, or for a List of objects from the item type's node name)");
 						used[new .(claim)] = new .(fieldPath);
-						if (claimedCount++ > 0)
-							claimed.Append(", ");
-						AppendLiteral(claimed, claim);
+						let list = (used == properties) ? claimedProperties : claimed;
+						if (!list.IsEmpty)
+							list.Append(", ");
+						AppendLiteral(list, claim);
+						if (used == children)
+							claimedChildren++;
 					}
 				}
 			}
 		}
+		if (!claimed.IsEmpty && !claimedProperties.IsEmpty)
+			claimed.Append(", ");
+		claimed.Append(claimedProperties);
 	}
 
 	[Comptime]
@@ -737,7 +755,7 @@ public static class KdlSerializerCodeGen
 		{
 		case .Integer:
 			if (IsUInt64(type))
-				code.AppendF("{}_w.Set(KdlBeef.KdlBind.Unsigned((uint64){}, scope:: String()));\n", indent, source);
+				code.AppendF("{}_w.Set(KdlBeef.KdlBind.Unsigned((uint64){}, scope String()));\n", indent, source);
 			else
 				code.AppendF("{}_w.Set(.Integer((int64){}, default));\n", indent, source);
 		case .Float:
