@@ -19,6 +19,11 @@ if [ ! -f "$LSAN_LIB" ]; then
 	echo "ERROR: $LSAN_LIB not found. Install GCC's LeakSanitizer runtime (liblsan) or set LSAN_LIB."
 	exit 1
 fi
+# (A preload that fails, or loads something else, would find no leaks in anything)
+if ! LD_PRELOAD="$LSAN_LIB" LSAN_OPTIONS=help=1 /bin/true 2>&1 | grep -q 'flags for LeakSanitizer'; then
+	echo "ERROR: $LSAN_LIB does not run LeakSanitizer when preloaded"
+	exit 1
+fi
 
 # Compile without the preload: the compiler itself is not leak-clean under LSan
 echo "Building $CONFIG tests..."
@@ -49,6 +54,11 @@ if [ -e "${reports[0]}" ]; then
 		if grep -q 'ERROR: LeakSanitizer: detected memory leaks' "$report"; then
 			cat "$report" >> "$LOGFILE"
 			leaks=$((leaks + 1))
+		elif grep -q 'LeakSanitizer has encountered a fatal error' "$report"; then
+			# (Under a debugger or without ptrace permission it stops before it checks)
+			cat "$report" >> "$LOGFILE"
+			echo "FAIL: LeakSanitizer could not check, see $LOGFILE"
+			exit 1
 		fi
 	done
 fi

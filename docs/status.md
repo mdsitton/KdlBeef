@@ -1,22 +1,22 @@
 # KdlBeef status
 
 Last reviewed: 2026-12-23 (an audit of the five format repositories: what it found and is not fixed yet
-is under Open items, A2-A8). The earlier deep review and its reproduced issues are in
+is under Open items, A3-A8). The earlier deep review and its reproduced issues are in
 [review.md](review.md).
 
 ## Verification baseline
 
 | Check | Expected result |
 |-------|-----------------|
-| `beefbuild -test` (Debug checks) | 88/88 pass |
-| `beefbuild -test -config=TestRelease` (Release settings) | 88/88 pass |
+| `beefbuild -test` (Debug checks) | 95/95 pass |
+| `beefbuild -test -config=TestRelease` (Release settings) | 95/95 pass |
 | `./test-kdl-spec.sh` (Debug `KdlTester`; run `beefbuild` first) | In all four modes (document, events, stream with a 16-byte buffer, collect-errors): 243/243 valid cases match `expected_kdl`, 95/95 `_fail` cases rejected with the message in `tests/errors/<name>.err` (`UPDATE_GOLDEN=1` rewrites them; review the diff) |
 | `BIN=./build/Release_Linux64/KdlTester/KdlTester ./test-kdl-spec.sh` (run `beefbuild -config=Release` first) | Same as Debug |
 | `./test-roundtrip.sh` (and with the Release `BIN`) | PreserveStyle: 245/245 (valid suite inputs and the HTML-standard documents) written back byte for byte, from memory and through a 16-byte stream buffer |
 | `bash ./test-leaks.sh` | No leaks (LeakSanitizer over the TestRelease `[Test]`s) |
 | `bash ./test-codegen.sh` | 14/14 `[KdlObject]` build fixtures as expected (`tests/codegen`, with a second project depending on KdlBeef) |
 | FormatCore's `bash tools/sync.sh <KdlBeef> --check` (run in a FormatCore checkout) | PASS (the vendored scripts, bench-kit and the AGENTS.md block match FormatCore's) |
-| `bash ./win-test.sh` (Test and TestRelease under the Proton-hosted Beef) | 88/88 pass in both |
+| `bash ./win-test.sh` (Test and TestRelease under the Proton-hosted Beef) | 95/95 pass in both |
 | `bash bench/instructions.sh` (Release `KdlTester -bench-loop`; FormatCore's bench-kit) | The table under Performance baseline |
 | `tests/fetch-spec.sh` | kdl-spec at 89c1087, 338 test inputs |
 | `bench/compare/run.sh` (KdlBeef columns: `beefbuild -config=Release` first; `ONLY="KdlBeef\|KdlBeef events"` for just those) | 16 implementations on 6 inputs (knus on KDL v1 translations in `inputs/v1/`); results in `bench/compare/results.md`; `bench/compare/plot.py` redraws the README charts (`docs/benchmark*.svg`) from it and `typed-results.md` |
@@ -40,6 +40,9 @@ FormatCore; the first row of each pair is before it, at 84f2bc2):
 | html-standard | 41.52 | 49.66 | 84.12 | 84.19 | 32.64 |
 | html-standard-compact (before) | 38.92 | 48.70 | 86.77 | 86.03 | 30.63 |
 | html-standard-compact | 38.81 | 46.73 | 72.03 | 72.12 | 30.63 |
+
+With the compiler of December 2026 the same sources count up to 5% more (ui 41.39, 47.49, 59.05, 59.21,
+24.73): compare a change with a build of its parent commit made by the same compiler, not with this table.
 
 `KdlTester -bench` on `bench/compare/inputs` (MB/s, the benchmark rule of `run.sh`, 2026-09-30;
 `results.md` has the earlier run beside the other implementations):
@@ -97,13 +100,10 @@ Sizes are rough: S ≈ hours, M ≈ a day or two, L ≈ multi-day.
 
 | ID | Item | Size |
 |----|------|------|
-| A2 | *A2-A8: audit of 2026-12-23, reproduced.* A stream that fails inside a token (I/O error, `MaxTokenBytes`) gives the token cut short as a value, then the error (`port 8080` as 80; the document of a CollectErrors read keeps it). JsonBeef's fix: fail when a token ends where the input failed | S |
-| A3 | `List` and `Dictionary` items that are structs holding Strings leak them when a read fails midway or replaces them (`EmitReadObjects`, `EmitReplaceList`) | M |
-| A4 | A null in a `List<String>` is written as `#null`, which reading rejects | S |
+| A3 | *A3-A8: audit of 2026-12-23, reproduced.* `List` and `Dictionary` items that are structs holding Strings leak them when a read replaces them (`EmitReplaceList`: the generator does not know what a struct owns, FormatCore's A2) | M |
 | A5 | Enum cases with one name under the naming policy (`HttpPort`, `HTTPPort`) read back as the first, without a build error: a shared check in FormatCore, then here | S |
-| A6 | Typed numbers: a `float` field rounds twice (through a double), and a finite value beyond its range reads as infinity | S |
 | A7 | Large hex, octal and binary integers convert to decimal in quadratic time (80,000 digits 0.4 s; FormatCore's `BigDecimal`), and nothing limits a number's length | S |
-| A8 | Smaller ones: `Read` of text the document itself owns; invalid UTF-8 set through the API writes an unreadable file; computed 1e-5 and 1e-9 write as `1.0E-05`, which re-formats as `E-5`; a `\` with a comment in recovery ends the node; a version marker belongs to the first node's leading text; some error wording and columns differ between streams and memory; offsets past 2 GiB in a stream | M |
+| A8 | Smaller ones: `Read` of text the document itself owns; invalid UTF-8 set through the API writes an unreadable file; a `\` with a comment in recovery ends the node; a version marker belongs to the first node's leading text; some error wording and columns differ between streams and memory; offsets past 2 GiB in a stream | M |
 | R | [Review](review.md) follow-ups: R1-R9 and F1-F5 are fixed, each with a regression test (see the review's resolutions). Left: the review's optional API additions (entry annotation setters, strict typed binding, unsigned getters, editable slashdashed content) | M |
 | P5 | PreserveStyle refinements, if wanted: underscore grouping and digit counts of changed numbers (TomlBeef's `TomlIntegerFormat`), re-indenting a node's subtree when it moves to another depth, a style API to set formats in code | S |
 | F | FormatCore follow-ups: the entry ranges and per-entry side tables onto FormatCore's `RangeTable`/`SideTable` (needs the node record's inline entry-range fields as an `ItemRange`); the generator's planning onto FormatCore's `Planner<TFormat>` (today only its driver, registry and helpers are used); `bench/compare/run.sh` onto the vendored `merge.sh`/`measure.sh` (vendored, not yet called) | M |

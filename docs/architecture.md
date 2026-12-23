@@ -453,7 +453,9 @@ TomlBeef's `[TomlObject]` design with KDL's roles (`plan.md` §4.10, decisions i
   `#null` is absent) as a `KdlValueRef` (value, annotation, node, entry), `To*` convert it with
   range checks (uint64 up to 2^64-1 through big integers), and errors name the node and field and
   are located at the entry or node (Positions; `KdlSerializer` raises the metadata mode to it).
-  Writes go through `KdlValueWriter` and update in place: `SetProperty` keeps an existing annotation,
+  Writes go through `KdlValueWriter` and update in place: a value that is there already keeps its text
+  (`Holds`: `0x00_FF`, `"\u{41}"`; `SetNumber`: a number that reads as the field's value), a changed
+  `float` is written in its own shortest digits; `SetProperty` keeps an existing annotation,
   arguments fill with `#null` up to their index, list items reuse the existing children by position
   and trim the rest, `[KdlChildren]` items reuse an unclaimed child with the right name or insert one
   there. A document read with PreserveStyle therefore keeps its comments and formatting. Lists are

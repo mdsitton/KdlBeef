@@ -45,6 +45,10 @@ for line in "${lines[@]}"; do
 done
 total=$((pass + ${#failures[@]}))
 echo "Codegen fixtures: $pass/$total as expected"
+if [ $total -eq 0 ]; then
+	echo "FAIL: no fixture was built (in $FIXTURES${1:+, named: $*})"
+	exit 1
+fi
 if [ ${#failures[@]} -gt 0 ]; then
 	echo "failures: ${failures[*]}"
 	echo "FAIL: see $LOG"

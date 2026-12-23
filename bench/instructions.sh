@@ -73,7 +73,8 @@ EVENT="${EVENT:-instructions}"
 export TESTER
 export -f instructions_command
 
-# The user-space count of one loop (the child shell's own start-up is in both runs: it cancels out)
+# The user-space count of one loop (the child shell's own start-up is in both runs: it cancels out).
+# Fails when the tester does (perf stat exits with its status, and pipefail passes it on).
 count() { # mode path iterations options...
 	perf stat -x, -e "$EVENT:u" bash -c 'source "$0"; instructions_command "$@"' "$CONF" "$@" 2>&1 > /dev/null | grep "$EVENT" | cut -d, -f1
 }
@@ -113,9 +114,8 @@ for name in "${inputs[@]}"; do
 			line+=$(printf ' %9s' -)
 			continue
 		fi
-		one=$(count "$mode" "$path" 1 "${options[@]}")
-		six=$(count "$mode" "$path" 6 "${options[@]}")
-		if [ -z "$one" ] || [ -z "$six" ]; then
+		if ! one=$(count "$mode" "$path" 1 "${options[@]}") || ! six=$(count "$mode" "$path" 6 "${options[@]}") ||
+			[ -z "$one" ] || [ -z "$six" ]; then
 			line+=$(printf ' %9s' FAIL)
 			continue
 		fi
