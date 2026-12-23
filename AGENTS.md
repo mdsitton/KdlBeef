@@ -11,7 +11,8 @@
   it by Git (`BeefProj.toml`, `Version = "0.1"`): BeefBuild fetches the highest matching tag and pins
   it in the workspace's `BeefSpace_Lock.toml`. A change a FormatCore component needs is made in
   FormatCore (its own verification), released as a new `v0.1.x` tag, and picked up here by deleting
-  `BeefSpace_Lock.toml`; never copied here. FormatCore's `docs/migration.md` lists what moved.
+  `BeefSpace_Lock.toml` and `tests/codegen/BeefSpace_Lock.toml` (each workspace has its own, and an old
+  one tests the generator on the old FormatCore); never copied here. FormatCore's `docs/migration.md` lists what moved.
 - Beef `String` stores UTF-8 data and is mutable. Prefer `StringView` for borrowed string inputs.
 - Beef uses manual and scope-based memory management. There is no tracing garbage collector.
 - This project currently targets Linux64 first; Windows is verified with the Windows BeefBuild under

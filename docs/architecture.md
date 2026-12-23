@@ -323,14 +323,17 @@ valid mutations of the suite's inputs all round-trip.
   pieces. What is missing or marked dirty is generated: a node added or moved (`LeadingDirty`)
   starts a new line if the output does not end with one and is indented like the document; a renamed
   node or changed annotation regenerates that piece; a new children block is ` {` … `}` around the
-  children, before the node's tail (so a trailing comment stays after `}`); a changed value
+  children, after the slashdashed entries and blocks the node's tail starts with (`mTailSlashdashed`:
+  no entry may follow a block) and before the rest of it (so a trailing comment stays after `}`); a changed value
   (`ValueDirty`) keeps its original's form (`AppendStyledValue`: radix and hex case for integers;
   quoted, raw or bare for strings; raw only when the value cannot open as `#"""`, i.e. does not
   start with two quotes or equal one); new entries are ` key=value`. A kept tail ends with the node's
-  terminator unless the node was last before a `}` or the end (`EndsWithTerminator`: a final `;` or
-  newline that does not end a line continuation); when such a node is followed by a node after an
-  edit (a move), the writer adds a newline first (`mNeedTerminator`), or the two would read as one
-  node, or the second as the first's argument. Removing a node or entry removes its
+  terminator unless the node was last before a `}` or the end (the reader reports which:
+  `Terminated`); when such a node is followed after an edit (a move) by a node, slashdashed nodes
+  before a `}`, or the text after the last node, the writer adds a newline first (`TerminateNode`), or
+  the two would read as one node, or the second as the first's argument. A `//` comment or a line
+  continuation the end of the input closed (`EndsInComment`, `EndsInContinuation`) needs a newline even
+  before a `}`, and after a continuation, which takes that newline, a node needs another. Removing a node or entry removes its
   leading text (comments before it go with it). `WriteCanonical` gives the canonical form of any
   document.
 - Plain reads pay one predictable branch per event: speeds are unchanged. A PreserveStyle read runs
@@ -462,8 +465,10 @@ TomlBeef's `[TomlObject]` design with KDL's roles (`plan.md` §4.10, decisions i
 - **Inheritance.** A subclass's `KdlRead` calls its `[KdlObject]` base's first, and both see the same
   node, so the claimed child names and the first free argument are computed over the whole chain,
   each level with its own naming. A class's claimed names are a `protected virtual
-  KdlClaimedChildNames` property that subclasses override, so a base's `[KdlChildren]` list also
-  leaves alone the children a subclass's fields claim. One `[KdlChildren]` list per chain.
+  KdlClaimedChildNames(root)` method that subclasses override, so a base's `[KdlChildren]` list also
+  leaves alone the children a subclass's fields claim. It gives the fields' child names, and at the
+  document root the property keys too, which are child nodes only there: in a node, a child named as a
+  property (`form label=x { label "y" }`) is an item. One `[KdlChildren]` list per chain.
 - **Mapping checks.** The same pass over the chain stops the build, naming the fields and their
   declaring types, for anything that would read the same KDL twice: a negative or repeated
   `[KdlArgument]` index, a second `[KdlArguments]` or `[KdlChildren]`, more than one role attribute
