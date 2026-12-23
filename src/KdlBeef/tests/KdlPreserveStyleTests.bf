@@ -100,6 +100,135 @@ static class KdlPreserveStyleTests
 		AssertWrites(doc, "a 1\nb\n");
 	}
 
+	/// What the document writes reads back as the document (compared in the canonical form).
+	static void AssertWritesItself(KdlDocument doc, StringView input)
+	{
+		let output = doc.Write(.. scope .());
+		let again = scope KdlDocument();
+		if (again.Read(output) case .Err(let error))
+			Test.FatalError(scope $"`{input}` edited to `{output}`: {error}");
+		let expected = doc.WriteCanonical(.. scope .());
+		let actual = again.WriteCanonical(.. scope .());
+		Test.Assert(actual == expected, scope $"`{input}` edited to `{output}`:\nexpected {expected}\nread {actual}");
+	}
+
+	/// A node that ended at its parent's `}` (or the end) moved to where slashdashed text follows: that
+	/// text stays its own, not the node's arguments.
+	[Test]
+	public static void Moves_BeforeSlashdashedText()
+	{
+		let doc = ReadPreserving(scope KdlDocument(), "p{q}\n/-z 1 2");
+		doc.Nodes.First.Children.First.MoveAfter(doc.Nodes.First);
+		AssertWrites(doc, "p{}\nq\n/-z 1 2");
+
+		ReadPreserving(doc, "p { a; /- b 2 3\n}\nq { z }");
+		doc.Nodes.Last.Children.First.MoveInto(doc.Nodes.First);
+		AssertWritesItself(doc, "p { a; /- b 2 3\n}\nq { z }");
+		Test.Assert(doc.Write(.. scope .()).Contains("/- b 2 3"));
+
+		// Nothing is added where nothing follows
+		ReadPreserving(doc, "p { a }; q { z }");
+		doc.Nodes.Last.Children.First.MoveInto(doc.Nodes.First);
+		AssertWritesItself(doc, "p { a }; q { z }");
+	}
+
+	/// A block added to a node goes after its slashdashed entries (none may follow a block) and before
+	/// the rest of its line.
+	[Test]
+	public static void Additions_BlockAfterSlashdashedEntries()
+	{
+		let doc = ReadPreserving(scope KdlDocument(), "button \"x\" /-disabled=#true /* c */ // d\n");
+		doc.Nodes.First.AddChild("icon");
+		AssertWrites(doc, "button \"x\" /-disabled=#true {\n    icon\n} /* c */ // d\n");
+		ReadPreserving(doc, "n /-{ old } /-{ older; }; m");
+		doc.Nodes.First.AddChild("new");
+		AssertWrites(doc, "n /-{ old } /-{ older; } {\n    new\n}; m");
+		ReadPreserving(doc, "n /-\"\"\"\n  a } b\n  \"\"\" \\\n  /-k=(t)#\"// \"#");
+		doc.Nodes.First.AddChild("c");
+		AssertWrites(doc, "n /-\"\"\"\n  a } b\n  \"\"\" \\\n  /-k=(t)#\"// \"# {\n    c\n}");
+	}
+
+	/// A line continuation the end of the input closed takes the next newline: a node after it needs
+	/// another, a `}` one.
+	[Test]
+	public static void Moves_FromALineContinuationAtTheEnd()
+	{
+		for (let input in StringView[]("a 1\nb \\", "a 1\nb \\ // c", "a 1\nb 2 \\  ", "a 1\nb k=2 \\ /* c */"))
+		{
+			let doc = ReadPreserving(scope KdlDocument(), input);
+			AssertWrites(doc, input);
+			doc.Nodes.Last.MoveBefore(doc.Nodes.First);
+			AssertWritesItself(doc, input);
+			ReadPreserving(doc, input);
+			doc.Nodes.Last.MoveInto(doc.Nodes.First);
+			AssertWritesItself(doc, input);
+			ReadPreserving(doc, input);
+			doc.AddNode("new");
+			AssertWritesItself(doc, input);
+			let braces = scope String("p { a }\n")..Append(input);
+			ReadPreserving(doc, braces);
+			doc.Nodes.Last.MoveInto(doc.Nodes.First);
+			AssertWritesItself(doc, braces);
+		}
+	}
+
+	/// Random moves, removals and additions in documents with comments, slashdashes and line
+	/// continuations at every boundary.
+	[Test]
+	public static void Edits_Random()
+	{
+		StringView[?] starts = .("", "\n", "  ", "// c\n", "/* c */ ", "/-s 1\n", "/- s { t; }\n    ");
+		StringView[?] entries = .("", " 1", " k=2", " /-3", " /-k=4 5", " \\\n 6", " \"\"\"\n  m\n  \"\"\"");
+		StringView[?] blocks = .("", "", " /-{ x }", " { a }", " {a;b 1}", " {\n    a // c\n    /-b 2\n    }", " { a /-1 } /-{ y 1 }", " { /-z 1\n }");
+		StringView[?] ends = .("\n", ";", " // e\n", " ; ", "\r\n", " /-7\n", " \\\n\n");
+		StringView[?] lasts = .("", "\n", " // e", " \\", " \\ // e", " /-8", "\n/-z 1 2", "\n// end\n");
+		let random = scope Random(4242);
+		let input = scope String();
+		let doc = scope KdlDocument();
+		for (int round < 4000)
+		{
+			input.Clear();
+			int count = 1 + random.Next(4);
+			for (int i < count)
+			{
+				input.Append(starts[random.Next(starts.Count)]);
+				input.AppendF("n{}", i);
+				input.Append(entries[random.Next(entries.Count)]);
+				let block = blocks[random.Next(blocks.Count)];
+				input.Append(block);
+				let end = i < count - 1 ? ends[random.Next(ends.Count)] : lasts[random.Next(lasts.Count)];
+				// (A slashdashed entry may not follow a block)
+				input.Append(block.IsEmpty || !(end.Contains("/-7") || end.Contains("/-8")) ? end : "\n");
+			}
+			ReadPreserving(doc, input);
+			AssertWrites(doc, input);
+			for (int edit < 1 + random.Next(4))
+			{
+				let nodes = scope System.Collections.List<KdlNode>();
+				for (let node in doc.Root.Descendants)
+					nodes.Add(node);
+				if (nodes.IsEmpty)
+				{
+					doc.AddNode("first");
+					continue;
+				}
+				let node = nodes[random.Next(nodes.Count)];
+				let other = nodes[random.Next(nodes.Count)];
+				switch (random.Next(7))
+				{
+				case 0: node.Remove();
+				case 1: node.MoveBefore(other);
+				case 2: node.MoveAfter(other);
+				case 3: node.MoveInto(other);
+				case 4: node.AddChild("child").AddArgument(.Bool(true));
+				case 5: node.AddArgument(.Integer(9, default));
+				default: doc.AddNode("added");
+				}
+			}
+			AssertWritesItself(doc, input);
+		}
+	}
+
 	[Test]
 	public static void Changes_NamesAnnotationsRemovalsMoves()
 	{

@@ -25,7 +25,10 @@ internal enum KdlStyleFlags : uint16
 	/// newline); otherwise it was last before a `}` or the end.
 	Terminated = 128,
 	/// The node's tail ends inside a `//` comment the end of the input closed.
-	EndsInComment = 256
+	EndsInComment = 256,
+	/// The node's tail ends in a line continuation (`\`) the end of the input closed, which would take a
+	/// newline written after it.
+	EndsInContinuation = 512
 }
 
 /// PreserveStyle: a node's source text, in the order it is written back.
@@ -44,6 +47,9 @@ internal struct KdlNodeStyle
 	/// After the entries (or `}`), through the terminator: a newline, `;` or `//` comment, or nothing
 	/// before the parent's `}` or the end.
 	public StringView mTail;
+	/// How much of mTail is slashdashed entries and blocks (0: none): a children block added in code goes
+	/// after them, since no entry may follow a block.
+	public int32 mTailSlashdashed;
 	public KdlStyleFlags mFlags;
 }
 
@@ -162,10 +168,14 @@ extension KdlDocument
 			from = reader.BlockCloseEnd;
 		}
 		style.mTail = Piece(slice, start, from, start + slice.Length);
+		// (The event ends at the last name, value or `}` read, slashdashed or not)
+		style.mTailSlashdashed = (int32)Math.Clamp(reader.EndOffset - from, 0, style.mTail.Length);
 		if (reader.NodeTerminated)
 			style.mFlags |= .Terminated;
 		if (reader.NodeEndsInComment)
 			style.mFlags |= .EndsInComment;
+		if (reader.NodeEndsInContinuation && !reader.NodeTerminated)
+			style.mFlags |= .EndsInContinuation;
 	}
 
 	void CaptureEnd(KdlReader reader)
@@ -184,6 +194,7 @@ extension KdlDocument
 		mWriteStart = output.Length;
 		mNeedTerminator = false;
 		mInComment = false;
+		mInContinuation = false;
 		uint32 id = mNodes[0].mFirstChild;
 		int depth = 0;
 		while (id != 0)
@@ -196,7 +207,13 @@ extension KdlDocument
 				if (StyleFlags(id).HasFlag(.HasBlock))
 					output.Append(mNodeStyles[id].mBeforeChildren);
 				else
+				{
+					// A new block: after the slashdashed entries that ended the node (WriteNodeEnd writes the
+					// rest of its tail)
+					if (StyleFlags(id).HasFlag(.Captured))
+						output.Append(mNodeStyles[id].mTail.Substring(0, mNodeStyles[id].mTailSlashdashed));
 					output.Append(" {");
+				}
 				if (node.mFirstChild != 0)
 				{
 					id = node.mFirstChild;
@@ -222,7 +239,38 @@ extension KdlDocument
 				WriteNodeEnd(id, depth, true, output);
 			}
 		}
+		// (The last node read ended with a terminator if anything follows it: one moved here may not have)
+		if (!mTrailing.IsEmpty)
+			TerminateNode(output);
 		output.Append(mTrailing);
+	}
+
+	/// Ends the node written last, when it was kept from a place where nothing followed it, before
+	/// something that would otherwise read as more of it (a node, slashdashed or not): `a` then `b` as
+	/// `ab`, or `b` as an argument of `a`.
+	void TerminateNode(String output)
+	{
+		if (!mNeedTerminator)
+			return;
+		output.Append('\n');
+		// (The first newline belonged to the line continuation)
+		if (mInContinuation)
+			output.Append('\n');
+		mNeedTerminator = false;
+		mInComment = false;
+		mInContinuation = false;
+	}
+
+	/// Whether a block's end (from its last child to its `}`) starts with something other than the `}` or
+	/// a newline, which end the last child: a slashdashed node or a comment.
+	static bool NeedsTerminatorBefore(StringView blockEnd)
+	{
+		for (let c in blockEnd.RawChars)
+		{
+			if (c != ' ' && c != '\t')
+				return c != '}' && c != '\n' && c != '\r';
+		}
+		return false;
 	}
 
 	KdlStyleFlags StyleFlags(uint32 id)
@@ -236,14 +284,7 @@ extension KdlDocument
 		ref KdlNodeRecord node = ref mNodes[id];
 		KdlNodeStyle style = id < (uint32)mNodeStyles.Count ? mNodeStyles[id] : default;
 		bool captured = style.mFlags.HasFlag(.Captured);
-		// The previous node's end, kept from a place where nothing followed it: separate the two, or
-		// they would read as one node (`a` then `b` as `ab`, or `b` as an argument of `a`)
-		if (mNeedTerminator)
-		{
-			output.Append('\n');
-			mNeedTerminator = false;
-			mInComment = false;
-		}
+		TerminateNode(output);
 		if (captured && !style.mFlags.HasFlag(.LeadingDirty))
 			output.Append(style.mLeading);
 		else
@@ -295,9 +336,11 @@ extension KdlDocument
 		{
 			if (style.mFlags.HasFlag(.HasBlock))
 			{
-				// The last child's tail may end in a `//` comment the end of the input closed (it moved
-				// here from the end): the `}` would be inside it
-				if (mInComment)
+				// The last child's tail may end in a `//` comment or a line continuation the end of the input
+				// closed (it moved here from the end): the `}` would be inside it
+				if (NeedsTerminatorBefore(style.mBlockEnd))
+					TerminateNode(output);
+				else if (mInComment || mInContinuation)
 					output.Append('\n');
 				output.Append(style.mBlockEnd);
 			}
@@ -308,20 +351,22 @@ extension KdlDocument
 				AppendIndent(output, depth);
 				output.Append('}');
 			}
-			mInComment = false;
 		}
 		if (style.mFlags.HasFlag(.Captured))
 		{
-			// How the node ended in the source, as the reader saw it: what follows may need a terminator
-			output.Append(style.mTail);
+			// How the node ended in the source, as the reader saw it: what follows may need a terminator.
+			// (A new block's slashdashed part was written before it)
+			output.Append(hasBlock && !style.mFlags.HasFlag(.HasBlock) ? style.mTail.Substring(style.mTailSlashdashed) : style.mTail);
 			mNeedTerminator = !style.mFlags.HasFlag(.Terminated);
 			mInComment = style.mFlags.HasFlag(.EndsInComment);
+			mInContinuation = style.mFlags.HasFlag(.EndsInContinuation);
 		}
 		else
 		{
 			output.Append('\n');
 			mNeedTerminator = false;
 			mInComment = false;
+			mInContinuation = false;
 		}
 	}
 

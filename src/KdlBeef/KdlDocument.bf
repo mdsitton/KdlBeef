@@ -141,6 +141,9 @@ public class KdlDocument
 	/// Preserving write: the node just written ended inside a `//` comment the end of the input closed,
 	/// so even a `}` written next needs a newline first.
 	bool mInComment;
+	/// Preserving write: the node just written ended in a line continuation the end of the input closed,
+	/// which takes the next newline: a node written next needs two.
+	bool mInContinuation;
 	/// Changes on every Clear and Read, so handles from before can tell they are stale.
 	internal uint32 mGeneration;
 	/// The reader behind Read, kept for its buffers.
