@@ -59,6 +59,27 @@ static class KdlLimitsAndPositionsTests
 		AssertLimit("abcd", config, 1, 1);
 	}
 
+	/// Integers whose conversion to decimal takes quadratic time: limited by default, also in a stream.
+	[Test]
+	public static void Limits_RadixDigits()
+	{
+		for (let prefix in StringView[]("0x", "0o", "0b"))
+		{
+			let digits = scope String(prefix)..Append('1', 4096);
+			AssertWithin(scope $"n {digits}", .());
+			AssertLimit(scope $"n {digits}1", .(), 1, 3);
+			AssertLimit(scope $"n k=-{digits}_", .(), 1, 5);
+			var config = KdlReadConfig();
+			config.MaxRadixDigits = 0;
+			AssertWithin(scope $"n {digits}1", config);
+			config.MaxRadixDigits = 65;
+			AssertLimit(scope $"n {digits}", config, 1, 3);
+			// Within 64 bits however long, and decimal ones, which are only copied
+			let zeros = scope String(prefix)..Append('0', 5000)..Append('1');
+			AssertWithin(scope $"n {zeros} {scope String()..Append('7', 5000)}", .());
+		}
+	}
+
 	[Test]
 	public static void Limits_DefaultDepthIs256()
 	{

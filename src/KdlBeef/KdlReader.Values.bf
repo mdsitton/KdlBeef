@@ -153,6 +153,7 @@ extension KdlReaderCore<TCursor>
 			i += 2;
 			if (i >= n || Hex.DigitValue(p[i]) >= radix)
 				return .Err(Fail(.InvalidNumber, scope $"Invalid number `{token}`: {radixName} prefix must be followed by a digit", offset, n));
+			int digits = n - i;
 			uint64 magnitude = 0;
 			bool overflow = false;
 			for (; i < n; i++)
@@ -167,6 +168,8 @@ extension KdlReaderCore<TCursor>
 				else
 					magnitude = magnitude * radix + digit;
 			}
+			if (overflow && mConfig.MaxRadixDigits > 0 && digits > mConfig.MaxRadixDigits)
+				return .Err(Fail(.ResourceLimitExceeded, scope $"A number of {digits} digits ({radixName} one) exceeds MaxRadixDigits ({mConfig.MaxRadixDigits})", offset, n));
 			return .Ok(MakeInteger(negative, magnitude, overflow, token));
 		}
 

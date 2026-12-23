@@ -48,6 +48,10 @@ public struct KdlReadConfig
 	/// @brief Maximum length in bytes of any string (a name, key, annotation or value, after
 	/// unescaping). 0 = unlimited.
 	public int MaxStringBytes = 0;
+	/// @brief Maximum number of digits, underscores included, of a hexadecimal, octal or binary integer
+	/// beyond 64 bits. The canonical form has it in decimal, which takes time quadratic in its length: half
+	/// a millisecond at the default, 10 seconds for 640,000 digits. 0 = unlimited.
+	public int MaxRadixDigits = 4096;
 
 	/// @brief Buffer size in bytes for reading a Stream. 0 = default (64 KiB); values below 16 are
 	/// raised to 16. Setting it also makes KdlDocument.ReadFile stream the file through a buffer of
