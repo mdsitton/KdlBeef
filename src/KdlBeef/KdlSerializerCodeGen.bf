@@ -706,10 +706,11 @@ public static class KdlSerializerCodeGen
 			else
 				code.AppendF("{}{} = {};\n", indent, target, value);
 		case .Float:
+			StringView convert = type == typeof(float) ? "ToFloat" : "ToDouble";
 			if (toList)
-				code.AppendF("{}{}.Add((.)Try!(KdlBeef.KdlBind.ToDouble(_r)));\n", indent, target);
+				code.AppendF("{}{}.Add(Try!(KdlBeef.KdlBind.{}(_r)));\n", indent, target, convert);
 			else
-				code.AppendF("{}{} = (.)Try!(KdlBeef.KdlBind.ToDouble(_r));\n", indent, target);
+				code.AppendF("{}{} = Try!(KdlBeef.KdlBind.{}(_r));\n", indent, target, convert);
 		case .Bool:
 			if (toList)
 				code.AppendF("{}{}.Add(Try!(KdlBeef.KdlBind.ToBool(_r)));\n", indent, target);
@@ -759,7 +760,7 @@ public static class KdlSerializerCodeGen
 			else
 				code.AppendF("{}_w.Set(.Integer((int64){}, default));\n", indent, source);
 		case .Float:
-			code.AppendF("{}_w.Set(.Float((double){}, default));\n", indent, source);
+			code.AppendF("{}_w.SetNumber({});\n", indent, source);
 		case .Bool:
 			code.AppendF("{}_w.Set(.Bool({}));\n", indent, source);
 		case .String:
@@ -774,7 +775,7 @@ public static class KdlSerializerCodeGen
 				AppendLiteral(code, ApplyNaming(field.Name, naming, .. scope .()));
 				code.Append("));\n");
 			}
-			code.AppendF("{}}}\n", indent);
+			code.AppendF("{0}default: return .Err(_w.NoCase((int64){1}));\n{0}}}\n", indent, source);
 		case .Converter:
 			code.AppendF("{}{}.Write({}, _w);\n", indent, converter.GetFullName(.. scope .()), source);
 		default:
@@ -862,7 +863,8 @@ public static class KdlSerializerCodeGen
 				code.AppendF("\t\tKdlBeef.KdlBind.RenameChildAlias(_node, {}, {});\n", key, alias);
 			code.AppendF("\t\tif (this.{0} == null)\n\t\t\tKdlBeef.KdlBind.RemoveChild(_node, {1});\n\t\telse\n\t\t{{\n\t\t\tvar _ac = KdlBeef.KdlArgumentCursor(KdlBeef.KdlBind.ChildNode(_node, {1}), 0);\n", name, key);
 		}
-		code.AppendF("\t\t\tfor (let _e in this.{})\n\t\t\t{{\n\t\t\t\tlet _w = _ac.Next();\n", name);
+		// (A null String is left out, as null objects are: `#null` does not read back into the list)
+		code.AppendF("\t\t\tfor (let _e in this.{})\n\t\t\t{{\n{}\t\t\t\tlet _w = _ac.Next();\n", name, kind == .String ? "\t\t\t\tif (_e == null)\n\t\t\t\t\tcontinue;\n" : "");
 		EmitSet(code, "\t\t\t\t", "_e", element, kind, converter, naming);
 		code.Append("\t\t\t}\n\t\t\t_ac.Trim();\n\t\t}\n");
 		if (role == .Arguments)
@@ -902,9 +904,11 @@ public static class KdlSerializerCodeGen
 		EmitReplaceList(code, "\t\t", name, listType, element);
 		code.AppendF("\t\tfor (let _c in _node.Children)\n\t\t{{\n\t\t\tif (_c.Name != {})\n\t\t\t\tcontinue;\n", elementName);
 		let typeName = element.GetFullName(.. scope .());
+		// Added before reading, so that what it read is in the list, for its owner to free, even if reading
+		// the rest fails
 		if (element.IsValueType)
-			code.AppendF("\t\t\t{0} _o = .();\n\t\t\tTry!(_o.KdlRead(_c, _alloc));\n\t\t\tthis.{1}.Add(_o);\n", typeName, name);
-		else // added before reading, so the list owns it even if reading fails
+			code.AppendF("\t\t\tthis.{0}.Add(.());\n\t\t\tTry!(this.{0}[this.{0}.Count - 1].KdlRead(_c, _alloc));\n", name);
+		else
 			code.AppendF("\t\t\tlet _o = {0};\n\t\t\tthis.{1}.Add(_o);\n\t\t\tTry!(_o.KdlRead(_c, _alloc));\n", NewExpr(typeName, "", .. scope .()), name);
 		code.Append("\t\t}\n\t}\n");
 		if (required)
@@ -968,7 +972,7 @@ public static class KdlSerializerCodeGen
 			code.Append("case ");
 			AppendLiteral(code, NodeName(type, .. scope .()));
 			if (type.IsValueType)
-				code.AppendF(":\n\t{0} _o = .();\n\tTry!(_o.KdlRead(_c, _alloc));\n\tthis.{1}.Add(_o);\n", typeName, fieldName);
+				code.AppendF(":\n\tthis.{0}.Add(.());\n\tTry!(this.{0}[this.{0}.Count - 1].KdlRead(_c, _alloc));\n", fieldName);
 			else
 				code.AppendF(":\n\tlet _o = {0};\n\tthis.{1}.Add(_o);\n\tTry!(_o.KdlRead(_c, _alloc));\n", NewExpr(typeName, "", .. scope .()), fieldName);
 		}

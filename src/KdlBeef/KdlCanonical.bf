@@ -343,9 +343,13 @@ public static class KdlCanonical
 
 	/// @brief Append a double that has no written form: the shortest round-trip digits, with `.0`
 	/// added to integral values and the exponent as `E±` (FormatCore's KdlCanonical layout).
-	[Inline]
 	internal static void AppendDouble(String output, double v)
 	{
 		ShortestDouble.Append(output, v, FloatLayout.KdlCanonical);
+		// (The layout pads an exponent to two digits; the canonical form of a number read has no leading
+		// zeros there, and this one is to be it: `1.0E-5`)
+		int length = output.Length;
+		if (length >= 4 && output[length - 4] == 'E' && output[length - 2] == '0')
+			output.Remove(length - 2, 1);
 	}
 }

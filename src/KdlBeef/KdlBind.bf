@@ -110,6 +110,14 @@ public struct KdlValueWriter
 		return writer;
 	}
 
+	/// @brief The error for an enum value that is none of its cases, which has no name to write.
+	/// @param value The value.
+	/// @return The error, naming where it was to go.
+	public KdlParseError NoCase(int64 value)
+	{
+		return KdlBind.MakeError(mNode, -1, mName, scope $"{value} is none of the enum's cases", .InvalidValue);
+	}
+
 	/// @brief Write `value`, keeping any annotation already there.
 	/// @param value The value.
 	public void Set(KdlValue value)
@@ -140,8 +148,112 @@ public struct KdlValueWriter
 		}
 	}
 
+	/// @brief Write a double. An integer there that reads as it (`10` for 10.0) stays.
+	/// @param value The number.
+	public void SetNumber(double value)
+	{
+		if (Held() case .Integer(let held, ?) && (double)held == value && !(value == 0 && FloatBits.IsNegative(value)))
+			return;
+		Set(.Float(value, default));
+	}
+
+	/// @brief Write a float, in its own shortest digits (`0.1`, not the double's `0.10000000149011612`). A
+	/// number there that reads as it stays.
+	/// @param value The number.
+	public void SetNumber(float value)
+	{
+		KdlValueRef held = default;
+		held.mNode = mNode;
+		held.mEntry = -1;
+		held.mValue = Held();
+		double wide = value;
+		switch (held.mValue)
+		{
+		case .Integer, .Float, .BigInteger:
+			if (KdlBind.ToFloat(held) case .Ok(let number) && SameNumber(number, wide))
+				return;
+		default:
+		}
+		if (value.IsFinite)
+		{
+			// The double nearest to the float's shortest text, unless it rounds to another float
+			let text = scope String();
+			ShortestDouble.Append(text, value, FloatLayout.KdlCanonical);
+			if (DecimalParse.ParseDouble(text, let nearest, false) && (float)nearest == value)
+				wide = nearest;
+		}
+		Set(.Float(wide, default));
+	}
+
+	/// Equal, a zero with its sign and a NaN included.
+	static bool SameNumber(double a, double b)
+	{
+		if (a.IsNaN || b.IsNaN)
+			return a.IsNaN && b.IsNaN;
+		return a == b && FloatBits.IsNegative(a) == FloatBits.IsNegative(b);
+	}
+
+	/// The position in `node`'s entries of the value there now, or -1. (A child node that is not there yet
+	/// is none.)
+	int Position(out KdlNode node)
+	{
+		node = mNode;
+		switch (mTarget)
+		{
+		case .Property:
+			return mNode.PropertyIndex(mName);
+		case .Argument:
+			return mNode.ArgumentIndex(mIndex);
+		case .Child:
+			node = KdlBind.FindChild(mNode, mName);
+			return node.IsValid ? node.ArgumentIndex(0) : -1;
+		case .KeyedChild:
+			node = mChild;
+			return node.IsValid ? node.ArgumentIndex(0) : -1;
+		case .Entry:
+			return mIndex;
+		}
+	}
+
+	/// The value there now (null when there is none).
+	KdlValue Held()
+	{
+		int position = Position(let node);
+		return position < 0 ? .Null : node.Entries[position].Value;
+	}
+
+	/// Whether the value there now is `value` already: it then keeps its text (`0x00_FF`, `"\u{41}"`).
+	bool Holds(KdlValue value, bool hasAnnotation, StringView annotation)
+	{
+		int position = Position(let node);
+		if (position < 0)
+			return false;
+		let entry = node.Entries[position];
+		if (hasAnnotation && !(entry.HasAnnotation && entry.Annotation == annotation))
+			return false;
+		switch (value)
+		{
+		case .Null:
+			return entry.Value case .Null;
+		case .Bool(let v):
+			return entry.Value case .Bool(let held) && held == v;
+		case .Integer(let v, ?):
+			return entry.Value case .Integer(let held, ?) && held == v;
+		case .Float(let v, ?):
+			return entry.Value case .Float(let held, ?) && SameNumber(held, v);
+		case .String(let v):
+			return entry.Value case .String(let held) && held == v;
+		case .BigInteger(let v):
+			if (entry.Value case .BigInteger(let held))
+				return KdlCanonical.AppendIntegerLexeme(.. scope String(), held) == KdlCanonical.AppendIntegerLexeme(.. scope String(), v);
+			return false;
+		}
+	}
+
 	void Write(KdlValue value, bool hasAnnotation, StringView annotation)
 	{
+		if (Holds(value, hasAnnotation, annotation))
+			return;
 		switch (mTarget)
 		{
 		case .Property:
@@ -799,14 +911,39 @@ public static class KdlBind
 		return result;
 	}
 
-	/// @brief The value as a double (an integer converts).
+	/// @brief The value as a double (an integer converts, of any size).
 	/// @param value The value.
 	/// @return The number, or the error.
 	public static Result<double, KdlParseError> ToDouble(KdlValueRef value)
 	{
+		// (An infinity with a text is a number too large, not `#inf`)
+		if (value.mValue case .Float(let v, let written) && v.IsInfinity && !written.IsEmpty)
+			return .Err(value.MakeError(scope $"{written} is outside the range of a double"));
 		if (value.mValue.TryGetDouble(let number))
 			return number;
+		if (value.mValue case .BigInteger(let text))
+		{
+			let digits = scope String();
+			KdlCanonical.AppendIntegerLexeme(digits, text);
+			if (DecimalParse.ParseDouble(digits, let big, false))
+				return big;
+		}
 		return .Err(WrongType(value, "number"));
+	}
+
+	/// @brief The value as a float, rounded once (from the number's text: through a double,
+	/// `7.038531e-26` would round twice).
+	/// @param value The value.
+	/// @return The number, or the error (a finite number that a float would hold as infinity).
+	public static Result<float, KdlParseError> ToFloat(KdlValueRef value)
+	{
+		double wide = Try!(ToDouble(value));
+		float result = (float)wide;
+		if (value.mValue case .Float(?, let text) && !text.IsEmpty && DecimalParse.ParseFloat32(text, let single))
+			result = single;
+		if (result.IsInfinity && !wide.IsInfinity)
+			return .Err(value.MakeError(scope $"{wide} is outside the range of a float"));
+		return result;
 	}
 
 	/// @brief The value as a boolean.
@@ -859,13 +996,20 @@ public static class KdlBind
 	/// @return The child.
 	public static KdlNode ChildNode(KdlNode node, StringView name)
 	{
+		let found = FindChild(node, name);
+		return found.IsValid ? found : node.AddChild(name);
+	}
+
+	/// The last child node named `name` (the one that counts), or an invalid handle.
+	internal static KdlNode FindChild(KdlNode node, StringView name)
+	{
 		KdlNode found = default;
 		for (let child in node.Children)
 		{
 			if (child.Name == name)
 				found = child;
 		}
-		return found.IsValid ? found : node.AddChild(name);
+		return found;
 	}
 
 	/// @brief Remove every child node named `name`.

@@ -101,6 +101,32 @@ class TitledForm : Form
 }
 
 [KdlObject]
+class Measures
+{
+	public float Ratio;
+	public List<float> Ratios ~ delete _;
+	public double Wide;
+	public List<double> Wides ~ delete _;
+	public int32 Size;
+	public String Name ~ delete _;
+	public String Label ~ delete _;
+}
+
+/// A struct that holds a String, freed by the object that has the list
+[KdlObject]
+struct Person
+{
+	public String Name;
+	public int32 Age;
+}
+
+[KdlObject]
+class People
+{
+	public List<Person> List ~ { if (_ != null) { for (let person in _) delete person.Name; delete _; } };
+}
+
+[KdlObject]
 class Numbers
 {
 	public List<uint64> Values ~ delete _;
@@ -439,6 +465,78 @@ static class KdlSerializerTests
 		let root = scope Form();
 		Test.Assert(KdlSerializer.Read("label \"the form\"\nbutton \"ok\"\n", root) case .Ok);
 		Test.Assert(root.Label == "the form" && root.Items.Count == 1);
+	}
+
+	/// A null String in a list is left out, as null objects and containers are: `#null` does not read back.
+	[Test]
+	public static void Lists_NullStrings()
+	{
+		let panel = scope Panel();
+		panel.Tags = new .();
+		panel.Tags.Add(new .("a"));
+		panel.Tags.Add(null);
+		panel.Tags.Add(new .("b"));
+		let doc = scope KdlDocument();
+		Test.Assert(panel.KdlWrite(doc.Root) case .Ok);
+		Test.Assert(doc.Write(.. scope .()).StartsWith("tags a b\n"), doc.Write(.. scope .()));
+		let back = scope Panel();
+		Test.Assert(back.KdlRead(doc.Root) case .Ok && back.Tags.Count == 2);
+	}
+
+	/// Floats round once, from the text; what a field cannot hold is an error; big integers are numbers.
+	[Test]
+	public static void Numbers_FloatFields()
+	{
+		let numbers = scope Measures();
+		Test.Assert(KdlSerializer.Read("ratio 7.038531e-26\nratios 1_0.5 0x10 #inf\nwide 10000000000000000000\nwides 0x1_0000_0000_0000_0000 -1", numbers) case .Ok);
+		Test.Assert(*(uint32*)&numbers.Ratio == 0x15AE43FD);
+		Test.Assert(numbers.Ratios[0] == 10.5f && numbers.Ratios[1] == 16 && numbers.Ratios[2].IsInfinity);
+		Test.Assert(numbers.Wide == 1e19 && numbers.Wides[0] == 18446744073709551616.0 && numbers.Wides[1] == -1);
+		Test.Assert(KdlSerializer.Read("ratio 1e300", numbers) case .Err(let error) && error.mKind == .InvalidValue && error.mLine == 1);
+		Test.Assert(KdlSerializer.Read("ratios 1 -1e39", numbers) case .Err(let item) && item.mKind == .InvalidValue);
+		Test.Assert(KdlSerializer.Read("wide 1e400", numbers) case .Err(let wide) && wide.mKind == .InvalidValue);
+	}
+
+	/// Writing an unchanged object into the document it came from changes nothing, however its values are
+	/// written there; a changed float is written in its own shortest digits.
+	[Test]
+	public static void Update_SameValuesKeepTheirText()
+	{
+		const String input = "ratio 0.1 // f\nratios 1_0.50 2 1.0e1 0x10 #nan\nwide 10.500\nwides 10 1.50E+3 -0.0\nsize 0x00_FF\nname #\"raw\"#\nlabel \"\\u{41}b\"\n";
+		let doc = scope KdlDocument();
+		doc.ReadConfig.MetadataMode = .PreserveStyle;
+		Test.Assert(doc.Read(input) case .Ok);
+		let measures = scope Measures();
+		Test.Assert(measures.KdlRead(doc.Root) case .Ok);
+		Test.Assert(measures.KdlWrite(doc.Root) case .Ok);
+		Test.Assert(doc.Write(.. scope .()) == input, doc.Write(.. scope .()));
+		measures.Ratio = 0.3f;
+		measures.Ratios[1] = 1e-7f;
+		measures.Wides[0] = 11;
+		Test.Assert(measures.KdlWrite(doc.Root) case .Ok);
+		let changed = doc.Write(.. scope .());
+		Test.Assert(changed.StartsWith("ratio 0.3 // f\nratios 1_0.50 1.0E-7 1.0e1 0x10 #nan\nwide 10.500\nwides 11.0 1.50E+3 -0.0\nsize 0x00_FF\n"), changed);
+		let back = scope Measures();
+		Test.Assert(back.KdlRead(doc.Root) case .Ok && back.Ratio == 0.3f && back.Ratios[1] == 1e-7f);
+	}
+
+	/// An enum value that is no case has no name to write.
+	[Test]
+	public static void Enums_ValueThatIsNoCase()
+	{
+		let button = scope Button();
+		button.Align = (Align)9;
+		Test.Assert(button.KdlWrite(scope KdlDocument().Root.AddChild("button")) case .Err(let error) && error.mKind == .InvalidValue && error.mMessage.Contains("align"));
+	}
+
+	/// A struct item that fails midway is in the list with what it read, for the list's owner to free
+	/// (test-leaks.sh finds it otherwise).
+	[Test]
+	public static void Lists_StructItemsThatFailMidway()
+	{
+		let people = scope People();
+		Test.Assert(KdlSerializer.Read("person name=\"a name long enough to be on the heap by itself\" age=1\nperson name=\"another name as long as that, or longer\" age=x\n", people) case .Err);
+		Test.Assert(people.List.Count == 2 && people.List[0].Age == 1 && people.List[1].Name.StartsWith("another"));
 	}
 
 	/// Values beyond int64 are written through a text of their own each: in a loop, not on the stack.

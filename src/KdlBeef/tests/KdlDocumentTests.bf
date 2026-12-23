@@ -13,6 +13,22 @@ static class KdlDocumentTests
 		return doc;
 	}
 
+	/// A computed float's canonical text is canonical: writing what it reads back as changes nothing.
+	[Test]
+	public static void Write_ComputedFloatsAreAFixedPoint()
+	{
+		for (double value in double[](1e-5, 1.5e-9, -1e-7, 1e-10, 1e15, 1e16, 1e17, 1.5e300, 5e-324, 0.1, 1e100, 105.0))
+		{
+			let doc = scope KdlDocument();
+			doc.AddNode("n").AddArgument(.Float(value, default));
+			let first = doc.Write(.. scope .());
+			let again = scope KdlDocument();
+			Test.Assert(again.Read(first) case .Ok);
+			Test.Assert(again.Nodes.First.GetDouble(0) == value, first);
+			Test.Assert(again.Write(.. scope .()) == first, first);
+		}
+	}
+
 	[Test]
 	public static void Navigation_ParentsChildrenAndSiblings()
 	{
