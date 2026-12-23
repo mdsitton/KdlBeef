@@ -89,7 +89,8 @@ They call `Grow`, which calls `IInputCursor.Fill`:
   refill drops idle whitespace; a drop never splits a CRLF (the line counter would count two
   newlines). When the buffer moves, the event's views (`mName`,
   `mAnnotation`, `mValue`, and `mEntryValue`, ReadEntry's key-or-argument kept as a field for this)
-  are rebased onto it.
+  are rebased onto it. The two bytes before the window are kept (`NotePassed`), as the wording of some
+  errors looks at them (`Before`): a stream's errors are the same as memory's.
 
 ### Validation
 
@@ -317,8 +318,9 @@ valid mutations of the suite's inputs all round-trip.
   the leading text, annotation prefix, name, text before the children (to just after `{`), block
   end (to just after `}`) and tail; per entry (`KdlEntryStyle`, by index, moving with its entries
   like the source ranges) the leading text, prefix (key, `=`, annotation) and value; plus the text
-  after the last node, the BOM and the indentation unit (from the first nested node; 4 spaces
-  otherwise).
+  after the last node, the BOM, the version marker (`/- kdl-version 2`, which must stay the first
+  line, so it is not part of the first node's leading text) and the indentation unit (from the first
+  nested node; 4 spaces otherwise).
 - **Writing** (`WritePreserving`) walks the tree like the canonical writer and concatenates the
   pieces. What is missing or marked dirty is generated: a node added or moved (`LeadingDirty`)
   starts a new line if the output does not end with one and is indented like the document; a renamed
@@ -335,7 +337,8 @@ valid mutations of the suite's inputs all round-trip.
   continuation the end of the input closed (`EndsInComment`, `EndsInContinuation`) needs a newline even
   before a `}`, and after a continuation, which takes that newline, a node needs another. Removing a node or entry removes its
   leading text (comments before it go with it). `WriteCanonical` gives the canonical form of any
-  document.
+  document. Text set in code that is not UTF-8 is written with U+FFFD for the bytes at fault, in either
+  form: as it is, the document would not read back.
 - Plain reads pay one predictable branch per event: speeds are unchanged. A PreserveStyle read runs
   at 90–155 MB/s and writing it back at 540–890 MB/s.
 
@@ -464,6 +467,10 @@ TomlBeef's `[TomlObject]` design with KDL's roles (`plan.md` §4.10, decisions i
   the start: 64,000 items bind or write in 1-10 ms). A null list removes what it maps, like a null
   String: its arguments, its child node, its item children, or a `[KdlChildren]` list's unclaimed
   children; an empty list does the same.
+- **Structs that own something** (a String, a List, another such struct) get a generated
+  `KdlRelease()`: a struct has no destructor, so a List, Dictionary or `T?` of them calls it for the
+  items a read replaces (not with an allocator). Whoever holds the struct last calls it, or frees its
+  fields.
 - **Inheritance.** A subclass's `KdlRead` calls its `[KdlObject]` base's first, and both see the same
   node, so the claimed child names and the first free argument are computed over the whole chain,
   each level with its own naming. A class's claimed names are a `protected virtual
@@ -475,7 +482,8 @@ TomlBeef's `[TomlObject]` design with KDL's roles (`plan.md` §4.10, decisions i
   declaring types, for anything that would read the same KDL twice: a negative or repeated
   `[KdlArgument]` index, a second `[KdlArguments]` or `[KdlChildren]`, more than one role attribute
   on a field, and two properties or two child nodes with one name (aliases and a List of objects'
-  item name included). A property and a child node may share a name: they are different places.
+  item name included), and two cases of an enum with one name under the naming (`HttpPort`,
+  `HTTPPort`). A property and a child node may share a name: they are different places.
 - **Converters** (`IKdlConverter<T>`, `[KdlConverter(typeof(T))]`, `[KdlUseConverter]`) read a
   `KdlValueRef` (so they see the annotation: `(px)12`) and write through the `KdlValueWriter`.
 - **Ownership** as TomlBeef: a null String, object or List field gets a new instance on read (from the
