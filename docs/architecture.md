@@ -347,7 +347,9 @@ valid mutations of the suite's inputs all round-trip.
 `KdlReadConfig` (TomlBeef's `TomlReadConfig` shape) carries the metadata mode, the source name and
 the limits. The reader enforces the limits itself, so event users get them too: `MaxInputBytes`
 before validation, `MaxDepth` (256 by default) and `MaxNodes` when a node opens, `MaxEntriesPerNode`
-per entry, `MaxStringBytes` on every decoded string (names, keys, annotations, values). Slashdashed
+per entry, `MaxStringBytes` on every decoded string (names, keys, annotations, values), `MaxRadixDigits`
+(4,096 by default) on a hexadecimal, octal or binary integer beyond 64 bits, whose conversion to decimal
+in the canonical form takes time quadratic in its length (FormatCore's `BigDecimal`). Slashdashed
 content counts: it is parsed like the rest. Errors carry the source name (`source:line:column:
 message`); `ReadFile` uses the path unless one is set.
 

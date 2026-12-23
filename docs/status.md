@@ -1,22 +1,22 @@
 # KdlBeef status
 
-Last reviewed: 2026-12-23 (an audit of the five format repositories: what it found and is not fixed yet
-is under Open items, A7). The earlier deep review and its reproduced issues are in
+Last reviewed: 2026-12-23 (an audit of the five format repositories: what it found here is fixed). The
+earlier deep review and its reproduced issues are in
 [review.md](review.md).
 
 ## Verification baseline
 
 | Check | Expected result |
 |-------|-----------------|
-| `beefbuild -test` (Debug checks) | 99/99 pass |
-| `beefbuild -test -config=TestRelease` (Release settings) | 99/99 pass |
+| `beefbuild -test` (Debug checks) | 101/101 pass |
+| `beefbuild -test -config=TestRelease` (Release settings) | 101/101 pass |
 | `./test-kdl-spec.sh` (Debug `KdlTester`; run `beefbuild` first) | In all four modes (document, events, stream with a 16-byte buffer, collect-errors): 243/243 valid cases match `expected_kdl`, 95/95 `_fail` cases rejected with the message in `tests/errors/<name>.err` (`UPDATE_GOLDEN=1` rewrites them; review the diff) |
 | `BIN=./build/Release_Linux64/KdlTester/KdlTester ./test-kdl-spec.sh` (run `beefbuild -config=Release` first) | Same as Debug |
 | `./test-roundtrip.sh` (and with the Release `BIN`) | PreserveStyle: 245/245 (valid suite inputs and the HTML-standard documents) written back byte for byte, from memory and through a 16-byte stream buffer |
 | `bash ./test-leaks.sh` | No leaks (LeakSanitizer over the TestRelease `[Test]`s) |
 | `bash ./test-codegen.sh` | 16/16 `[KdlObject]` build fixtures as expected (`tests/codegen`, with a second project depending on KdlBeef) |
 | FormatCore's `bash tools/sync.sh <KdlBeef> --check` (run in a FormatCore checkout) | PASS (the vendored scripts, bench-kit and the AGENTS.md block match FormatCore's) |
-| `bash ./win-test.sh` (Test and TestRelease under the Proton-hosted Beef) | 99/99 pass in both |
+| `bash ./win-test.sh` (Test and TestRelease under the Proton-hosted Beef) | 101/101 pass in both |
 | `bash bench/instructions.sh` (Release `KdlTester -bench-loop`; FormatCore's bench-kit) | The table under Performance baseline |
 | `tests/fetch-spec.sh` | kdl-spec at 89c1087, 338 test inputs |
 | `bench/compare/run.sh` (KdlBeef columns: `beefbuild -config=Release` first; `ONLY="KdlBeef\|KdlBeef events"` for just those) | 16 implementations on 6 inputs (knus on KDL v1 translations in `inputs/v1/`); results in `bench/compare/results.md`; `bench/compare/plot.py` redraws the README charts (`docs/benchmark*.svg`) from it and `typed-results.md` |
@@ -100,7 +100,6 @@ Sizes are rough: S ≈ hours, M ≈ a day or two, L ≈ multi-day.
 
 | ID | Item | Size |
 |----|------|------|
-| A7 | *Audit of 2026-12-23, reproduced.* Large hex, octal and binary integers convert to decimal in quadratic time (80,000 digits 0.2 s, 640,000 10 s; FormatCore's `BigDecimal`), and nothing limits a number's length: a limit in `KdlReadConfig` (the author's choice), or a faster conversion | S |
 | R | [Review](review.md) follow-ups: R1-R9 and F1-F5 are fixed, each with a regression test (see the review's resolutions). Left: the review's optional API additions (entry annotation setters, strict typed binding, unsigned getters, editable slashdashed content) | M |
 | P5 | PreserveStyle refinements, if wanted: underscore grouping and digit counts of changed numbers (TomlBeef's `TomlIntegerFormat`), re-indenting a node's subtree when it moves to another depth, a style API to set formats in code | S |
 | F | FormatCore follow-ups: the entry ranges and per-entry side tables onto FormatCore's `RangeTable`/`SideTable` (needs the node record's inline entry-range fields as an `ItemRange`); the generator's planning onto FormatCore's `Planner<TFormat>` (today only its driver, registry and helpers are used); `bench/compare/run.sh` onto the vendored `merge.sh`/`measure.sh` (vendored, not yet called) | M |
