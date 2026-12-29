@@ -2,8 +2,8 @@
 
 What ten KDL v2 implementations do, how, and what to take or avoid. Read from the pinned clones under
 `bench/compare/deps/` (see `bench/compare/fetch.sh`), 2026-09-29. File references are relative to
-each clone. Benchmark results are in `bench/compare/results.md`; the plan built on this is
-`docs/plan.md`.
+each clone. Benchmark results are in `bench/compare/results.md`; the design built on this is
+`docs/architecture.md`.
 
 ## At a glance
 

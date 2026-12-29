@@ -1,8 +1,8 @@
 # KdlBeef status
 
-Last reviewed: 2026-12-23 (an audit of the five format repositories: what it found here is fixed). The
-earlier deep review and its reproduced issues are in
-[review.md](review.md).
+Last reviewed: 2026-12-29 (last code audit: 2026-12-23 across the five format repositories; what it
+found here is fixed). Regressions from the earlier deep reviews (R1-R9 and F1-F5) live in
+`src/KdlBeef/tests/KdlReviewTests.bf`.
 
 ## Verification baseline
 
@@ -59,7 +59,7 @@ the event pass is within noise of before. Single runs vary by a few percent.)
 Property lookups (`KdlTester -bench-lookup`): 28 ns per lookup that finds its key on a node of 4
 properties, 43 at 8, 64 at 16, 97 at 32, 164 at 64 (a miss: 9 to 81 ns). A hash index would cost
 about 15–20 ns per lookup plus memory per document, so it would only pay past about 30 properties;
-it is not built (`plan.md` §4.3's condition is not met).
+it is not built.
 
 Typed (`KdlTester -bench typed bench/compare/inputs/ui.kdl 5`: the 5 MB UI markup into the
 `[KdlObject]` types of `KdlTester/src/TypedUi.bf`, 63,681 widgets through polymorphic
@@ -86,7 +86,7 @@ Any change to `.bf` files must keep these green in both Debug and Release.
 | Pull reader (`KdlReader`) | Done: full KDL 2.0.0 grammar, validation (UTF-8, banned code points), slashdash, all string and number forms, located errors; in-memory text or a `Stream` through a buffer (`KdlReaderCore<TCursor>`). See `docs/architecture.md` §3 |
 | Streams | `KdlReader.Reset(Stream)`, `KdlDocument.Read(Stream)`, `ReadFile` streaming with `StreamBufferBytes`; memory bounded by the buffer and the longest construct (`MaxTokenBytes`, a hard limit whatever the buffer size; whitespace between constructs is not held); same documents, errors and positions as in memory (the suite through a 16-byte buffer; tests with 1-byte reads, I/O failure, limits). End to end about 16% slower than in memory on the HTML standard |
 | Canonical formatting (`KdlCanonical.Format`) | Done from events; byte-exact on the whole suite |
-| Document (`KdlDocument`, `KdlNode`, `KdlEntry`) | Read (text, bytes, file), navigation, argument and property lookups (typed getters with fallbacks, chainable `Find`, `Children.Named`, `Descendants`), canonical `Write`; byte-exact on the whole suite. Mutation: add, insert, move, remove nodes; add, set, remove arguments and properties (see `architecture.md` §4). No property hash index yet |
+| Document (`KdlDocument`, `KdlNode`, `KdlEntry`) | Read (text, bytes, file), navigation, argument and property lookups (typed getters with fallbacks, chainable `Find`, `Children.Named`, `Descendants`), canonical `Write`; byte-exact on the whole suite. Mutation: add, insert, move, remove nodes; add, set, remove arguments and properties (see `architecture.md` §4). Property lookups scan linearly (hash index measured unneeded) |
 | `KdlTester` | Prints the canonical form of a file or stdin through a document, with `-events` straight from the reader, with `-stream N` through a Stream and an N-byte buffer; exit 1 on invalid input; `-bench` for `bench/compare` |
 | Read config, limits, positions | `KdlReadConfig`: source name, MaxDepth (256), MaxInputBytes, MaxNodes, MaxEntriesPerNode, MaxStringBytes (enforced by the reader, so for events too; MaxStringBytes while a string is decoded, MaxInputBytes by `ReadFile` from the file's size before reading); `KdlMetadataMode.Positions` with `TryGetSourceRange` on nodes and entries |
 | Error messages | Located, with the source name; worded for the likely cause (`r"…"` is KDL 1, `#` inside an identifier, a slashdash after a type annotation, …); golden files for all 95 `_fail` cases |
@@ -100,14 +100,12 @@ Sizes are rough: S ≈ hours, M ≈ a day or two, L ≈ multi-day.
 
 | ID | Item | Size |
 |----|------|------|
-| R | [Review](review.md) follow-ups: R1-R9 and F1-F5 are fixed, each with a regression test (see the review's resolutions). Left: the review's optional API additions (entry annotation setters, strict typed binding, unsigned getters, editable slashdashed content) | M |
+| R | Optional API additions from the earlier review: entry annotation setters, strict typed binding, unsigned getters, editable slashdashed content | M |
 | P5 | PreserveStyle refinements, if wanted: underscore grouping and digit counts of changed numbers (TomlBeef's `TomlIntegerFormat`), re-indenting a node's subtree when it moves to another depth, a style API to set formats in code | S |
 | F | FormatCore follow-ups: the entry ranges and per-entry side tables onto FormatCore's `RangeTable`/`SideTable` (needs the node record's inline entry-range fields as an `ItemRange`); the generator's planning onto FormatCore's `Planner<TFormat>` (today only its driver, registry and helpers are used); `bench/compare/run.sh` onto the vendored `merge.sh`/`measure.sh` (vendored, not yet called) | M |
-| Q | Open questions for the author (`docs/plan.md` §9) | — |
 
 ## Suggested order
 
-The review's findings (R1-R9, and the follow-up's F1-F5) are fixed with regression tests in
-`tests/KdlReviewTests.bf`, and the measured quadratic paths are linear. Optional API additions, planned refinements (P5)
-and more lookup API can follow as the UI framework needs them. Phase 7's KQL, JSON-in-KDL, v1 input
-and streaming writer remain dropped (`plan.md` §6).
+Optional API additions (`R`), PreserveStyle refinements (`P5`), and FormatCore follow-ups (`F`) can
+follow as needed. Unicode identifiers follow the KDL 2.0 spec with no extra library restrictions;
+KDL v1 input, KQL, JSON-in-KDL, and a standalone streaming writer remain out of scope.

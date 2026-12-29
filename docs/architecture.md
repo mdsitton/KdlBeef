@@ -1,7 +1,7 @@
 # KdlBeef Architecture
 
-How KdlBeef works today and why. It is not a task list: open work is in [status.md](status.md), the
-phases still to come in [plan.md](plan.md), the KDL rules in [spec-reference.md](spec-reference.md).
+How KdlBeef works today and why. It is not a task list: current status and open work are in
+[status.md](status.md), the KDL rules in [spec-reference.md](spec-reference.md).
 Code conventions and Beef gotchas are in `AGENTS.md`.
 
 ## 1. Overview
@@ -17,7 +17,10 @@ Code conventions and Beef gotchas are in `AGENTS.md`.
 - **No per-node allocation.** The reader's events are views into the input, or into three reusable
   buffers when a string has escapes or is multi-line; they are valid until the next event.
 - Linux64 first; Windows verified through the Proton-hosted Beef (`AGENTS.md`).
-- **Built on FormatCore** (https://github.com/mdsitton/FormatCore, the shared core of the four format
+- **Scope.** KDL 2.0.0 only, following the spec's identifier rules with no extra restrictions
+  (applications validate domain-specific names themselves). KDL v1 input, KQL, JSON-in-KDL, and a
+  standalone streaming `KdlWriter` are deliberately out of scope.
+- **Built on FormatCore** (https://github.com/mdsitton/FormatCore, the shared core of the format
   libraries): the input cursors, line counting, UTF-8 validation and helpers, the error carrier,
   numbers, the text arena and growable tables, tree links, the read shell and the typed-mapping driver
   are FormatCore's (its `docs/architecture.md`; `docs/migration.md` lists what moved). KDL's grammar,
@@ -47,13 +50,15 @@ Code conventions and Beef gotchas are in `AGENTS.md`.
 | `KdlReader.Values.bf` | `extension KdlReaderCore<TCursor>`: strings (identifier, quoted, raw, multi-line with dedent), escapes, numbers, keywords |
 | `KdlText.bf` | Internal: `KdlText`, KDL's `ITextPolicy` for FormatCore (banned code points and their messages, the newline set), the cursor settings of a read config and the mapping of FormatCore's input errors to `KdlParseError` |
 | `KdlValue.bf` | `KdlValue`, the non-owning tagged union: `Null`, `Bool`, `Integer` (int64 + lexeme), `Float` (double + lexeme), `BigInteger` (lexeme), `String` |
-| `KdlCanonical.bf` | `KdlCanonical.Format` (input → canonical text through the reader) and the canonical value, string and number formatting the document writer will share |
+| `KdlCanonical.bf` | `KdlCanonical.Format` (input → canonical text through the reader) and the canonical value, string and number formatting shared with the document writer |
 | `KdlChar.bf` | Internal: identifier, whitespace, newline and disallowed-code-point classes; the quoted-string stop scan (UTF-8, hex and validation are FormatCore's `Utf8` and `Hex`) |
 | `KdlError.bf` | `KdlErrorKind`; `KdlParseError` and `KdlDiagnostic`, typealiases of FormatCore's `ParseError<KdlErrorKind>` and `Diagnostic<KdlErrorKind>` (per-thread message buffers, no cleanup) |
 | `KdlVersion.bf` | `KdlVersion { V1, V2 }` (unused until KDL v1 input, if ever) |
 
 Tests are in `src/KdlBeef/tests/`; the CLI is `KdlTester/src/Program.bf`; the acceptance scripts are
-`test-kdl-spec.sh` (official suite) and `test-leaks.sh` (LeakSanitizer over the `[Test]`s).
+`test-kdl-spec.sh` (official suite), `test-roundtrip.sh` (PreserveStyle round trips),
+`test-leaks.sh` (LeakSanitizer over the `[Test]`s), `test-codegen.sh` (`[KdlObject]` build
+fixtures), and `win-test.sh` (Windows tests).
 
 ## 3. Reading
 
@@ -209,8 +214,7 @@ character, or a code point to decode). Property lookup scans the node's entries 
   number (a digit, or `.` then a digit, after an optional sign) must be a valid number; the bare
   keywords (`true`, `inf`, …) are errors; anything else is an identifier string.
 - Every number keeps its token as written (a view, so it costs nothing), so a PreserveStyle
-  document built on the reader can keep numbers in their original radix and spelling (`plan.md`
-  §4.6).
+  document built on the reader can keep numbers in their original radix and spelling.
 - Integers accumulate in a uint64 with overflow detection: within int64 they are `Integer`,
   otherwise `BigInteger` with the token as written. Decimals with a fraction or exponent are `Float`
   with the nearest double (from `Double.Parse` after removing underscores, with KdlBeef's own
@@ -236,22 +240,22 @@ A node is a `KdlNodeId`, an index into `KdlDocument.mNodes`, a list of `KdlNodeR
 annotation, entry range, child count and the links (parent, first and last child, next and previous
 sibling; 0 is none). Record 0 is a hidden root whose children are the top-level nodes, so a top-level
 node's parent is 0 and `Parent` returns an invalid handle. There is no per-node object and no
-per-node children list; the design follows Sizzle's `EntityGraph` (`plan.md` §4.3), with the node's
+per-node children list; the design follows Sizzle's `EntityGraph`, with the node's
 fields kept together in one record rather than in parallel arrays, since a node's name, entries and
 links are read together.
 
 `KdlNode` is the public face: the document, the ID and the document's generation (16 bytes). Its
 properties read and write the record. The generation changes on every `Clear` and `Read`, so a
-handle from before is invalid even though its ID now names another node; a removed node (phase 5)
-will be flagged in its record, its slot not reused until `Clear`. Navigation properties return invalid
+handle from before is invalid even though its ID now names another node; a removed node is flagged
+in its record, its slot not reused until `Clear`. Navigation properties return invalid
 handles where there is no node; anything else on an invalid handle is a fatal error. The views over
 a node (`Children`, `Nodes`, `Entries`, `Named`, `Descendants` and their enumerators) are live and
 follow the same rule: each keeps the generation it was made in (and its node), `IsValid` tells, and
 using a stale one is a fatal error (`KdlDocument.CheckView`) instead of showing another document's
 nodes.
 
-Lookups (`KdlNode.Lookup.bf`) are API, not a query language (the author found KQL's selector syntax
-hard to use; `plan.md` §6): typed getters for properties (by key) and arguments (by index),
+Lookups (`KdlNode.Lookup.bf`) are API, not a query language (chosen over KQL's selector syntax):
+typed getters for properties (by key) and arguments (by index),
 `TryGet…(…, out)` and `Get…(…, fallback)` as in TomlBeef's tables; `Find(name)` for the first child;
 `Children.Named(name)` and `Descendants` (depth first, document order, optionally `.Named`), both
 walking the sibling links with no allocation. `Find` and the getters treat the default handle, which a
@@ -263,9 +267,9 @@ handle (removed node, cleared document) is still fatal, since it is a bug rather
 `mEntries` holds every entry of the document; a node's are `mEntryStart ..< mEntryStart +
 mEntryCount`. The reader reports a node's entries before its children, so a parse appends each node's
 entries contiguously, in order. `mEntryCapacity` is the room reserved at the start: adding an entry
-past it (mutation, phase 5) moves the node's range to the end of the list, leaving the old range as a
+past it moves the node's range to the end of the list, leaving the old range as a
 hole until the next `Clear`. Property lookup scans the node's entries from the end, so the last
-duplicate wins; the hash index for nodes with many properties (`plan.md` §4.3) was measured unneeded
+duplicate wins; a hash index for nodes with many properties was measured unneeded
 and is not built (§3).
 
 ### Text
@@ -276,7 +280,7 @@ Every string, key, annotation, float lexeme and big integer is copied into the d
 documents 1-3% cheaper than the pool-recycling `BumpAllocator` it replaced). The node and entry
 tables are FormatCore `GrowList`s (inlined `Add`), linked through FormatCore's `Tree` over the node
 record's `ITreeRecord` accessors. A plain read drops integer
-lexemes (the canonical form writes integers in decimal); PreserveStyle will keep them.
+lexemes (the canonical form writes integers in decimal); PreserveStyle keeps them.
 
 ### Mutation
 
@@ -301,7 +305,7 @@ lexemes (the canonical form writes integers in decimal); PreserveStyle will keep
 
 `KdlMetadataMode.PreserveStyle` keeps the source text of every node and entry, so `Write` gives back
 the document as it was read and regenerates only what changed. The promise is TomlBeef's (comments,
-blank lines, indentation and how values were written survive; `plan.md` §9), but the mechanism makes
+blank lines, indentation and how values were written survive), but the mechanism makes
 an unchanged document round-trip byte for byte: `test-roundtrip.sh` checks every valid suite input
 and both HTML-standard documents, from memory and through a 16-byte stream buffer, and random
 valid mutations of the suite's inputs all round-trip.
@@ -397,7 +401,7 @@ this holds for the HTML-standard benchmark document.
 
 ## 6. Typed mapping (`[KdlObject]`)
 
-TomlBeef's `[TomlObject]` design with KDL's roles (`plan.md` §4.10, decisions in §9 question 4).
+TomlBeef's `[TomlObject]` design adapted to KDL's roles.
 
 - **Generation.** `[KdlObject]` is an `IComptimeTypeApply`: `KdlSerializerCodeGen.Emit` emits the
   signatures of `KdlNodeName`, `KdlRead(KdlNode, allocator)` and `KdlWrite(KdlNode)` (plus
