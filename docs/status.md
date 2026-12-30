@@ -8,15 +8,15 @@ found here is fixed). Regressions from the earlier deep reviews (R1-R9 and F1-F5
 
 | Check | Expected result |
 |-------|-----------------|
-| `beefbuild -test` (Debug checks) | 101/101 pass |
-| `beefbuild -test -config=TestRelease` (Release settings) | 101/101 pass |
+| `beefbuild -test` (Debug checks) | 104/104 pass |
+| `beefbuild -test -config=TestRelease` (Release settings) | 104/104 pass |
 | `./test-kdl-spec.sh` (Debug `KdlTester`; run `beefbuild` first) | In all four modes (document, events, stream with a 16-byte buffer, collect-errors): 243/243 valid cases match `expected_kdl`, 95/95 `_fail` cases rejected with the message in `tests/errors/<name>.err` (`UPDATE_GOLDEN=1` rewrites them; review the diff) |
 | `BIN=./build/Release_Linux64/KdlTester/KdlTester ./test-kdl-spec.sh` (run `beefbuild -config=Release` first) | Same as Debug |
 | `./test-roundtrip.sh` (and with the Release `BIN`) | PreserveStyle: 245/245 (valid suite inputs and the HTML-standard documents) written back byte for byte, from memory and through a 16-byte stream buffer |
 | `bash ./test-leaks.sh` | No leaks (LeakSanitizer over the TestRelease `[Test]`s) |
 | `bash ./test-codegen.sh` | 16/16 `[KdlObject]` build fixtures as expected (`tests/codegen`, with a second project depending on KdlBeef) |
 | FormatCore's `bash tools/sync.sh <KdlBeef> --check` (run in a FormatCore checkout) | PASS (the vendored scripts, bench-kit and the AGENTS.md block match FormatCore's) |
-| `bash ./win-test.sh` (Test and TestRelease under the Proton-hosted Beef) | 101/101 pass in both |
+| `bash ./win-test.sh` (Test and TestRelease under the Proton-hosted Beef) | 104/104 pass in both |
 | `bash bench/instructions.sh` (Release `KdlTester -bench-loop`; FormatCore's bench-kit) | The table under Performance baseline |
 | `tests/fetch-spec.sh` | kdl-spec at 89c1087, 338 test inputs |
 | `bench/compare/run.sh` (KdlBeef columns: `beefbuild -config=Release` first; `ONLY="KdlBeef\|KdlBeef events"` for just those) | 16 implementations on 6 inputs (knus on KDL v1 translations in `inputs/v1/`); results in `bench/compare/results.md`; `bench/compare/plot.py` redraws the README charts (`docs/benchmark*.svg`) from it and `typed-results.md` |

@@ -276,8 +276,9 @@ public class KdlDocument
 	/// the source name.
 	KdlReadConfig BeginRead(KdlReadConfig config)
 	{
+		let sourceName = scope String(config.SourceName);
 		Clear();
-		mSourceName.Set(config.SourceName);
+		mSourceName.Set(sourceName);
 		var readerConfig = config;
 		readerConfig.SourceName = mSourceName;
 		if (mReader == null)
@@ -338,9 +339,11 @@ public class KdlDocument
 			let file = scope FileStream();
 			if (file.Open(path, .Read, .Read) case .Err)
 			{
+				let sourceName = scope String(config.SourceName);
 				Clear();
+				mSourceName.Set(sourceName);
 				var error = KdlParseError(.IoError, "Cannot open the file", 0, 0, 0, 0);
-				error.SetSource(config.SourceName);
+				error.SetSource(mSourceName);
 				return .Err(error);
 			}
 			return Read(file, config);
@@ -349,9 +352,11 @@ public class KdlDocument
 		let bytes = scope List<uint8>();
 		if (ReadShell.ReadFileBytes(path, config.MaxInputBytes, bytes) case .Err(let inputError))
 		{
+			let sourceName = scope String(config.SourceName);
 			Clear();
+			mSourceName.Set(sourceName);
 			var error = KdlText.ErrorOf(inputError);
-			error.SetSource(config.SourceName);
+			error.SetSource(mSourceName);
 			return .Err(error);
 		}
 		return ReadBytes(bytes, config);

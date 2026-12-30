@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using KdlBeef;
 
 namespace KdlBeef;
@@ -290,5 +291,105 @@ static class KdlDocumentTests
 		for (let button in row.Children.Named("button"))
 			button.Remove();
 		Test.Assert(row.Children.Named("button").Count == 0 && row.ChildCount == 2);
+	}
+
+	[Test]
+	public static void Read_SelfAliasedSourceNameValid()
+	{
+		StringView name = "configs/window/main-layout.kdl";
+		let doc = scope KdlDocument();
+		Test.Assert(doc.Read("a 1", .() { MetadataMode = .Positions, SourceName = name }) case .Ok);
+		Test.Assert(doc.SourceName == name);
+
+		// Re-reading with SourceName viewing doc.SourceName preserves it across Clear
+		Test.Assert(doc.Read("b 2", .() { MetadataMode = .Positions, SourceName = doc.SourceName }) case .Ok);
+		Test.Assert(doc.SourceName == name);
+		Test.Assert(doc.Nodes.First.TryGetSourceRange(let posRange) && posRange.mSource == name);
+
+		Test.Assert(doc.Read("c 3\n", .() { MetadataMode = .PreserveStyle, SourceName = doc.SourceName }) case .Ok);
+		Test.Assert(doc.SourceName == name);
+		Test.Assert(doc.Nodes.First.TryGetSourceRange(let styleRange) && styleRange.mSource == name);
+
+		let stream = scope KdlStreamTests.TrickleStream("d 4", 16);
+		Test.Assert(doc.Read(stream, .() { MetadataMode = .Positions, SourceName = doc.SourceName }) case .Ok);
+		Test.Assert(doc.SourceName == name);
+		Test.Assert(doc.Nodes.First.TryGetSourceRange(let streamRange) && streamRange.mSource == name);
+
+		// Substring slice of doc.SourceName also avoids overlapping copy
+		Test.Assert(doc.Read("e 5", .() { MetadataMode = .Positions, SourceName = doc.SourceName.Substring(8) }) case .Ok);
+		Test.Assert(doc.SourceName == "window/main-layout.kdl");
+		Test.Assert(doc.Nodes.First.TryGetSourceRange(let subRange) && subRange.mSource == "window/main-layout.kdl");
+	}
+
+	[Test]
+	public static void Read_SelfAliasedSourceNameInvalid()
+	{
+		StringView name = "configs/window/main-layout.kdl";
+		let doc = scope KdlDocument();
+		Test.Assert(doc.Read("a 1", .() { SourceName = name }) case .Ok);
+
+		Test.Assert(doc.Read("bad (", .() { SourceName = doc.SourceName }) case .Err(let error));
+		Test.Assert(error.mSource == name, error.ToString(.. scope .()));
+		Test.Assert(error.ToString(.. scope .()).StartsWith("configs/window/main-layout.kdl:1:"));
+		Test.Assert(doc.SourceName == name && doc.Nodes.IsEmpty);
+
+		Test.Assert(doc.Read("bad (", .() { MetadataMode = .PreserveStyle, SourceName = doc.SourceName }) case .Err(let styleError));
+		Test.Assert(styleError.mSource == name && doc.SourceName == name);
+
+		let badStream = scope KdlStreamTests.TrickleStream("bad (", 16);
+		Test.Assert(doc.Read(badStream, .() { SourceName = doc.SourceName }) case .Err(let streamError));
+		Test.Assert(streamError.mSource == name && doc.SourceName == name);
+
+		let failStream = scope KdlStreamTests.TrickleStream("a 1\nb 2", 4, 2);
+		Test.Assert(doc.Read(failStream, .() { SourceName = doc.SourceName }) case .Err(let ioError));
+		Test.Assert(ioError.mKind == .IoError && ioError.mSource == name && doc.SourceName == name);
+
+		Test.Assert(doc.Read("bad (\nok 1", .() { CollectErrors = true, SourceName = doc.SourceName }) case .Err(let collectError));
+		Test.Assert(collectError.mSource == name && doc.SourceName == name);
+		Test.Assert(!doc.Errors.IsEmpty && doc.Errors[0].mSource == name);
+	}
+
+	[Test]
+	public static void ReadFile_SelfAliasedSourceName()
+	{
+		let path = scope String();
+		Test.Assert(Path.GetTempPath(path) case .Ok);
+		path.Append("kdlbeef-source-alias-test.kdl");
+		Test.Assert(File.WriteAllText(path, "a 1\n") case .Ok);
+		defer { File.Delete(path).IgnoreError(); }
+
+		let doc = scope KdlDocument();
+		Test.Assert(doc.ReadFile(path) case .Ok);
+		Test.Assert(doc.SourceName == path);
+
+		// Valid re-reads using doc.SourceName (whole-file and streaming)
+		Test.Assert(File.WriteAllText(path, "b 2\n") case .Ok);
+		Test.Assert(doc.ReadFile(doc.SourceName, .() { MetadataMode = .Positions }) case .Ok);
+		Test.Assert(doc.Nodes.First.Name == "b" && doc.SourceName == path);
+		Test.Assert(doc.Nodes.First.TryGetSourceRange(let range) && range.mSource == path);
+
+		Test.Assert(doc.ReadFile(doc.SourceName, .() { StreamBufferBytes = 16, MetadataMode = .PreserveStyle }) case .Ok);
+		Test.Assert(doc.SourceName == path);
+		Test.Assert(doc.Nodes.First.TryGetSourceRange(let styleRange) && styleRange.mSource == path);
+
+		// Invalid KDL re-reads using doc.SourceName
+		Test.Assert(File.WriteAllText(path, "bad (\n") case .Ok);
+		Test.Assert(doc.ReadFile(doc.SourceName) case .Err(let parseError));
+		Test.Assert(parseError.mSource == path && doc.SourceName == path);
+
+		Test.Assert(doc.ReadFile(doc.SourceName, .() { StreamBufferBytes = 16 }) case .Err(let streamParseError));
+		Test.Assert(streamParseError.mSource == path && doc.SourceName == path);
+
+		// Missing file re-reads using doc.SourceName (whole-file and streaming)
+		File.Delete(path).IgnoreError();
+		Test.Assert(doc.ReadFile(doc.SourceName) case .Err(let missingError));
+		Test.Assert(missingError.mKind == .IoError && missingError.mSource == path && doc.SourceName == path);
+
+		Test.Assert(doc.ReadFile(doc.SourceName, .() { StreamBufferBytes = 16 }) case .Err(let streamMissingError));
+		Test.Assert(streamMissingError.mKind == .IoError && streamMissingError.mSource == path && doc.SourceName == path);
+
+		// Missing file with custom SourceName viewing doc.SourceName
+		Test.Assert(doc.ReadFile("/nonexistent/other-alias-test.kdl", .() { SourceName = doc.SourceName }) case .Err(let customMissing));
+		Test.Assert(customMissing.mKind == .IoError && customMissing.mSource == path && doc.SourceName == path);
 	}
 }
