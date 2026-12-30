@@ -1,5 +1,6 @@
 using System;
 using KdlBeef;
+using internal KdlBeef;
 
 namespace KdlBeef;
 
@@ -325,5 +326,96 @@ static class KdlReaderTests
 		AssertError("a }", .UnbalancedBraces, 1, 3);
 		AssertError("a {} b", .InvalidChildren, 1, 6);
 		AssertError("a;;", .UnexpectedChar, 1, 3);
+	}
+
+	/// Exhaustively verify KdlText.IsPlainWord and IsPlainBlock across every byte value and offset,
+	/// including the printable fast path and the control-character fallback path.
+	[Test]
+	public static void TextPolicy_IsPlainBlockAndWord()
+	{
+		static bool ExpectedPlain(uint8 b) => (b >= 0x20 && b <= 0x7E) || b == 0x09 || b == 0x0A || b == 0x0D;
+
+		uint8[32] buf = default;
+		for (int mode < 2)
+		{
+			// Mode 0: printable ASCII fill (hits the printable fast path when valid).
+			// Mode 1: contains LF/tab/CR in every word (forces the BadControls path).
+			for (int i < 32)
+				buf[i] = (uint8)'a';
+			if (mode == 1)
+			{
+				buf[0] = 0x0A;
+				buf[9] = 0x09;
+				buf[18] = 0x0D;
+				buf[27] = 0x0A;
+			}
+
+			for (int pos < 32)
+			{
+				uint8 saved = buf[pos];
+				for (int val < 256)
+				{
+					buf[pos] = (uint8)val;
+					uint64[4] words = ?;
+					Internal.MemCpy(&words[0], &buf[0], 32);
+					bool expected = ExpectedPlain((uint8)val);
+					bool wordActual = KdlText.IsPlainWord(words[pos / 8]);
+					bool blockActual = KdlText.IsPlainBlock(words[0], words[1], words[2], words[3]);
+					Test.Assert(wordActual == expected, scope $"IsPlainWord mode={mode} pos={pos} val=0x{val:X2}");
+					Test.Assert(blockActual == expected, scope $"IsPlainBlock mode={mode} pos={pos} val=0x{val:X2}");
+				}
+				buf[pos] = saved;
+			}
+		}
+
+		// End-to-end >= 32-byte inputs: DEL and banned controls rejected anywhere in a 32-byte block;
+		// VT and FF (allowed by KDL, left to byte checks) still accepted as whitespace/newlines.
+		let baseText = scope String("node \"");
+		baseText.Append('x', 40);
+		baseText.Append("\"");
+		for (uint8 bad in uint8[](0x00, 0x01, 0x08, 0x0E, 0x1F, 0x7F))
+		{
+			for (int offset in int[](6, 15, 24, 31, 38))
+			{
+				let input = scope String(baseText);
+				input[offset] = (char8)bad;
+				let doc = scope KdlDocument();
+				Test.Assert(doc.Read(input) case .Err(let error) && error.mKind == .DisallowedCodePoint, scope $"bad=0x{bad:X2} offset={offset}");
+			}
+		}
+		// VT (0x0B) and FF (0x0C) are valid KDL newlines even inside a >= 32-byte block
+		let withVtFf = scope String("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x0Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\x0Ccccc");
+		let docOk = scope KdlDocument();
+		Test.Assert(docOk.Read(withVtFf) case .Ok && docOk.Nodes.Count == 3);
+	}
+
+	static class ComptimeReadSample
+	{
+		[OnCompile(.TypeInit), Comptime]
+		static void Generate()
+		{
+			StringView source = """
+				// Leading comment so the document exceeds 32 bytes and hits KdlText.IsPlainBlock
+				theme "dark" version=2 {
+					color "accent" "#ff6600"
+					color "surface" "#1e1e2e"
+				}
+				""";
+			let doc = scope KdlDocument();
+			if (doc.Read(source, .() { MetadataMode = .Positions, SourceName = "comptime.kdl" }) case .Err(let error))
+				Runtime.FatalError(scope $"{error}");
+			let theme = doc.Nodes.Find("theme");
+			int count = 0;
+			for (let c in theme.Children.Named("color"))
+				count++;
+			Compiler.EmitTypeBody(typeof(Self), scope $"public const int ColorCount = {count};\npublic const int64 Version = {theme.GetInt64("version")};");
+		}
+	}
+
+	[Test]
+	public static void Comptime_ReadDocument()
+	{
+		Test.Assert(ComptimeReadSample.ColorCount == 2);
+		Test.Assert(ComptimeReadSample.Version == 2);
 	}
 }

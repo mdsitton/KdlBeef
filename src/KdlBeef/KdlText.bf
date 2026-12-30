@@ -23,16 +23,39 @@ internal struct KdlText : ITextPolicy
 	[Inline]
 	public static bool IsPlainWord(uint64 word)
 	{
-		if (!Swar.IsAscii(word))
+		// Reject any byte >= 0x80 or == 0x7F (for bytes < 0x80, byte + 1 sets bit 7 iff byte == 0x7F;
+		// bytes >= 0x80 already set bit 7 in word, so wrapping addition cannot hide them).
+		if (((word | (word &+ Swar.Ones)) & Swar.High) != 0)
 			return false;
 		// High bit set for bytes >= 0x20
 		uint64 printable = (word + 0x60 * Swar.Ones) & Swar.High;
-		uint64 del = Swar.BytesEqual(word, 0x7F);
 		if (printable == Swar.High)
-			return del == 0;
+			return true;
 		uint64 control = ~printable & Swar.High;
 		uint64 allowed = Swar.BytesEqual(word, 0x09) | Swar.BytesEqual(word, 0x0A) | Swar.BytesEqual(word, 0x0D);
-		return (control & ~allowed) == 0 && del == 0;
+		return (control & ~allowed) == 0;
+	}
+
+	/// 32 bytes at once: all ASCII other than DEL, then all printable (0x20-0x7E); only a block with a
+	/// control character checks which (indented KDL holds a newline every few dozen bytes). Implemented
+	/// explicitly rather than relying on ITextPolicy's default method: Beef's comptime VM aborts with
+	/// "OOB method reference" when resolving an inherited default interface method lazily.
+	[Inline]
+	public static bool IsPlainBlock(uint64 a, uint64 b, uint64 c, uint64 d)
+	{
+		const uint64 add = 0x6060606060606060UL;
+		if (((a | b | c | d | (a &+ Swar.Ones) | (b &+ Swar.Ones) | (c &+ Swar.Ones) | (d &+ Swar.Ones)) & Swar.High) != 0)
+			return false;
+		if (((a + add) & (b + add) & (c + add) & (d + add) & Swar.High) == Swar.High)
+			return true;
+		return (BadControls(a) | BadControls(b) | BadControls(c) | BadControls(d)) == 0;
+	}
+
+	/// The high bit of each byte of an ASCII word that is a control character other than tab, LF and CR.
+	[Inline]
+	static uint64 BadControls(uint64 word)
+	{
+		return Swar.BytesBelowSpace(word) & ~(Swar.BytesEqual(word, 0x09) | Swar.BytesEqual(word, 0x0A) | Swar.BytesEqual(word, 0x0D));
 	}
 
 	[Inline]

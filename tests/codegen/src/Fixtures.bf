@@ -12,7 +12,11 @@ class Program
 {
 	public static int Main()
 	{
+#if FIXTURE_OkComptimeRead
+		return ComptimeTheme.ColorCount == 2 ? 0 : 1;
+#else
 		return 0;
+#endif
 	}
 }
 
@@ -88,6 +92,44 @@ static class UseBox
 		let holder = scope Box<int32>();
 		holder.value = 1;
 	}
+}
+#endif
+
+// FIXTURE OkComptimeRead: OK
+#if FIXTURE_OkComptimeRead
+// Parsing KDL >= 32 bytes inside [Comptime] (both [OnCompile(.TypeInit)] and IComptimeTypeApply)
+// exercises Utf8.FindInvalid<KdlText> -> KdlText.IsPlainBlock (reproduces Beef CeMachine
+// "OOB method reference" if IsPlainBlock falls back to an interface default).
+[AttributeUsage(.Class)]
+struct ComptimeThemeAttribute : Attribute, IComptimeTypeApply
+{
+	[Comptime]
+	public void ApplyToType(Type type)
+	{
+		StringView source = """
+			theme "dark" version=2 {
+				color "accent" "#ff6600"
+				color "surface" "#1e1e2e"
+				spacing 8 16
+			}
+			""";
+		let doc = scope KdlDocument();
+		var config = KdlReadConfig() { MetadataMode = .Positions, SourceName = "theme.kdl" };
+		if (doc.Read(source, config) case .Err(let error))
+			Runtime.FatalError(scope $"{error}");
+		let theme = doc.Nodes.Find("theme");
+		if (!theme.IsValid || theme.GetString(0) != "dark" || theme.GetInt64("version") != 2)
+			Runtime.FatalError("unexpected theme header");
+		int colorCount = 0;
+		for (let c in theme.Children.Named("color"))
+			colorCount++;
+		Compiler.EmitTypeBody(type, scope $"public const int ColorCount = {colorCount};");
+	}
+}
+
+[ComptimeTheme]
+static class ComptimeTheme
+{
 }
 #endif
 
